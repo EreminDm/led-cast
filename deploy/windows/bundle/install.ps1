@@ -95,22 +95,31 @@ $sB = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBa
 Register-ScheduledTask -TaskName $BackendTask -Action $aB -Trigger $tB `
   -Principal $pB -Settings $sB -Force | Out-Null
 
+# Запускаем backend сразу (главное). Kiosk ниже — некритичен.
+Start-ScheduledTask -TaskName $BackendTask
+Start-Sleep -Seconds 3
+
 # --- задача kiosk (опц.): браузер на весь экран при входе пользователя ---
 if ($WithKiosk -and (Test-Path "$InstallDir\kiosk-start.ps1")) {
   Write-Host "==> Задача $KioskTask (браузер на весь экран при входе)"
-  $argKiosk = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$InstallDir\kiosk-start.ps1`" -Url http://localhost:$Port/ -HealthUrl http://localhost:$Port/api/health -Monitor $Monitor"
-  $aK = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $argKiosk
-  $tK = New-ScheduledTaskTrigger -AtLogOn
-  $pK = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Users" -RunLevel Highest
-  $sK = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
-  Register-ScheduledTask -TaskName $KioskTask -Action $aK -Trigger $tK `
-    -Principal $pK -Settings $sK -Force | Out-Null
+  try {
+    # Консольный пользователь (в чьей сессии крутится kiosk). На локализованной
+    # Windows группу "BUILTIN\Users" не резолвит (0x80070534) — берём юзера явно.
+    $kioskUser = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName
+    if (-not $kioskUser) { $kioskUser = "$env:USERDOMAIN\$env:USERNAME" }
+    $argKiosk = "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$InstallDir\kiosk-start.ps1`" -Url http://localhost:$Port/ -HealthUrl http://localhost:$Port/api/health -Monitor $Monitor"
+    $aK = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $argKiosk
+    $tK = New-ScheduledTaskTrigger -AtLogOn
+    $pK = New-ScheduledTaskPrincipal -UserId $kioskUser -LogonType Interactive -RunLevel Highest
+    $sK = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+          -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName $KioskTask -Action $aK -Trigger $tK `
+      -Principal $pK -Settings $sK -Force | Out-Null
+    Write-Host "   kiosk для $kioskUser"
+  } catch {
+    Write-Warning "Kiosk-задачу создать не удалось ($_). Плеер работает; экран открой браузером на http://localhost:$Port/ вручную."
+  }
 }
-
-# --- запустить сейчас ---
-Start-ScheduledTask -TaskName $BackendTask
-Start-Sleep -Seconds 3
 
 Write-Host @"
 
