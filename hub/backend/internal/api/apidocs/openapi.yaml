@@ -1,0 +1,675 @@
+openapi: 3.0.3
+info:
+  title: ledcast hub API
+  version: "1.0"
+  description: >
+    Control-plane над парком LED-плееров (spec_6). Реестр экранов, кампании с
+    позиционными слотами (14/плеер) и движком конфликтов, сборка дневного
+    плейлиста и раздача на плееры через spec_2/3/4.
+    Мутации требуют bearer-токен (`--api-token`), если он задан; чтения открыты.
+    Pull-раздача (spec_7): плеер за NAT сам забирает `GET /players/{id}/plan` и
+    шлёт `POST /players/{id}/report` под **per-player токеном** (spec_7.9 §3.2:
+    нет → 401, чужой → 403). Файл-сервер `/media/*` под `--media-token`
+    (spec_7.9 §3.3): нужен media-token или pull-токен любого плеера, иначе 401.
+    Провижн-бандл (`/provision`) и ротация (`/rotate-token`) — под админ-токеном.
+servers:
+  - url: /
+tags:
+  - name: players
+    description: Реестр экранов, пинг, компиляция и раздача
+  - name: campaigns
+    description: Кампании, валидация конфликтов слотов
+  - name: partners
+    description: Рекламодатели
+  - name: assets
+    description: Медиатека креативов
+  - name: sync
+    description: Раздача на парк
+  - name: settings
+    description: Время hub (источник истины) и настройки (TZ, коррекция часов) — spec_7.1
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Settings:
+      type: object
+      description: "Настройки hub (spec_7.1 + spec_7.2): время парка и параметры pull-раздачи"
+      properties:
+        tz: { type: string, example: "Asia/Almaty", description: "IANA-таймзона парка" }
+        clockOffsetSec: { type: integer, example: 0, description: "знаковый сдвиг часов hub относительно системных" }
+        publicBaseUrl: { type: string, example: "https://hub.example.com", description: "публичный URL hub для абсолютных ссылок медиа в манифесте плана (spec_7.2); пусто = относительный path" }
+        planHorizonDays: { type: integer, default: 8, description: "сколько дней плана отдаёт GET /players/{id}/plan (включая сегодня)" }
+    Player:
+      type: object
+      properties:
+        id: { type: string, description: "= player.json.id плеера" }
+        name: { type: string }
+        city: { type: string }
+        mode: { type: string, enum: [push, pull], default: push, description: "push — hub раскатывает на плеер (spec_6 §8); pull — плеер за NAT сам забирает план (spec_7.2)" }
+        baseUrl: { type: string, example: "http://10.0.0.5:8080", description: "адрес плеера (push); для pull необязателен" }
+        apiToken: { type: string, description: "bearer-токен плеера (секрет)" }
+        adZoneId: { type: string, description: "пусто = автоопределение по kind==ad" }
+        adSlots: { type: integer, default: 14 }
+        status: { type: string, enum: [online, offline, unknown] }
+        lastSeenAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    ProvisionBundle:
+      type: object
+      description: "Конфиг-бандл pull-плеера (spec_7.9 §4.1) — секреты для его настройки"
+      properties:
+        playerId: { type: string }
+        mode: { type: string, enum: [push, pull] }
+        hubUrl: { type: string, example: "https://hub.example.com", description: "публичный URL hub (settings.publicBaseUrl)" }
+        pullToken: { type: string, description: "per-player секрет: bearer к /plan, /report, /media (--hub-token)" }
+        natsUrl: { type: string, example: "tls://nats.example.com:4222", description: "публичный URL брокера (--nats-public-url)" }
+        subject: { type: string, example: "ledcast.pl.p5", description: "subject плеера — подписка только на него" }
+        natsCreds: { type: string, description: "содержимое <id>.creds, если hub им управляет (иначе провижн через nsc)" }
+    ServerTime:
+      type: object
+      description: "Время hub — источник истины для парка (spec_7.1 §5.1); отдаётся GET /api/time и вкладывается в бандл плана"
+      properties:
+        now: { type: string, format: date-time, description: "время hub в TZ парка (с коррекцией)" }
+        utc: { type: string, format: date-time }
+        unixMs: { type: integer, format: int64 }
+        tz: { type: string, example: "Asia/Almaty" }
+        offsetSec: { type: integer }
+        date: { type: string, example: "2026-07-07", description: "календарная дата hub (YYYY-MM-DD)" }
+    PlanItem:
+      type: object
+      description: "Слот бандла (spec_7.2 §4.1.2): медиа по sha256, атрибуция сохранена, hub-контекст убран"
+      properties:
+        assetSha: { type: string, description: "контент-адрес медиа (sha256)" }
+        overlaySha: { type: string, description: "sha оверлея (для alpha_*)" }
+        overlayTarget: { type: string, enum: [ad_overlay, fullscreen] }
+        durSec: { type: integer }
+        fit: { type: string, enum: [cover, contain] }
+        creativeId: { type: string }
+        partnerId: { type: string }
+        contractSlotId: { type: string }
+    PlanMedia:
+      type: object
+      description: "Запись манифеста медиа (spec_7.2 §4.1.3): контент-адрес + метаданные"
+      properties:
+        sha256: { type: string }
+        size: { type: integer, format: int64 }
+        kind: { type: string, enum: [video, image, alpha_video] }
+        name: { type: string }
+        path: { type: string, description: "относительный путь в hub-media (/media/<path>)" }
+        url: { type: string, description: "абсолютный URL — только при заданном public_base_url" }
+        durSec: { type: integer }
+        width: { type: integer }
+        height: { type: integer }
+    PlayerReport:
+      type: object
+      description: "Снапшот состояния плеера (spec_7.7): ack ревизии + heartbeat + что играет + готовность. Приём — hub (spec_7.8)."
+      properties:
+        playerId: { type: string }
+        at: { type: string, format: date-time, description: "время отправки (UTC плеера)" }
+        hubNow: { type: string, format: date-time, description: "оценка времени hub (7.4 offset)" }
+        agent:
+          type: object
+          properties:
+            version: { type: string }
+            mode: { type: string, enum: [pull] }
+        plan:
+          type: object
+          properties:
+            appliedRevision: { type: string, description: "применённая ревизия плана (7.4)" }
+            fetchedAt: { type: string, format: date-time }
+            horizonDays: { type: integer }
+        playing:
+          type: object
+          properties:
+            date: { type: string, description: "текущий день ротации (7.6, по времени hub)" }
+            playlistId: { type: string, example: "hub-ad" }
+            items: { type: integer }
+            active: { type: boolean, description: "ad-зона реально привязана и играет" }
+        media:
+          type: object
+          properties:
+            ready: { type: integer }
+            total: { type: integer, description: "готовность окна недели (7.5)" }
+        health:
+          type: object
+          properties:
+            online: { type: boolean }
+            diskFreeBytes: { type: integer, format: int64 }
+            transfersActive: { type: integer }
+    RuntimeView:
+      type: object
+      description: "Рантайм pull-плеера (spec_7.8): последний репорт + производный онлайн/возраст/медиа-%"
+      properties:
+        playerId: { type: string }
+        appliedRevision: { type: string }
+        playingDate: { type: string, example: "2026-07-07" }
+        playingPlaylist: { type: string, example: "hub-ad" }
+        playingItems: { type: integer }
+        playingActive: { type: boolean }
+        currentCreativeId: { type: string }
+        mediaReady: { type: integer }
+        mediaTotal: { type: integer }
+        diskFreeBytes: { type: integer, format: int64 }
+        transfersActive: { type: integer }
+        agentVersion: { type: string }
+        hubNow: { type: string, format: date-time }
+        reportedAt: { type: string, format: date-time }
+        online: { type: boolean, description: "по свежести репорта (now − reportedAt ≤ --pull-offline-after)" }
+        ageSec: { type: integer, description: "возраст последнего репорта, сек" }
+        mediaPercent: { type: integer }
+    PlanBundle:
+      type: object
+      description: "Недельный план плеера для pull-раздачи (spec_7.2 §4)"
+      properties:
+        playerId: { type: string }
+        revision: { type: string, description: "sha256 контента плана (§4.2); тот же уходит в nudge (7.3)" }
+        generatedAt: { type: string, format: date-time, description: "hubclock.Now(), информативно; в revision не входит" }
+        serverTime: { $ref: '#/components/schemas/ServerTime' }
+        horizonDays: { type: integer }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, example: "2026-07-07" }
+              playlist:
+                type: object
+                properties:
+                  id: { type: string, example: "hub-ad" }
+                  loop: { type: boolean }
+                  items: { type: array, items: { $ref: '#/components/schemas/PlanItem' } }
+        media:
+          type: array
+          items: { $ref: '#/components/schemas/PlanMedia' }
+    PlayerZone:
+      type: object
+      description: "Зона плеера (проксируется его GET /api/zones, spec_4 §3.1)"
+      properties:
+        zoneId: { type: string }
+        kind: { type: string }
+        playlistId: { type: string }
+        active: { type: boolean }
+        ready: { type: boolean }
+        missingAssets: { type: array, items: { type: string } }
+    Partner:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+    Asset:
+      type: object
+      properties:
+        id: { type: string }
+        partnerId: { type: string, description: "владелец ролика (§4.5); '' только у legacy" }
+        kind: { type: string, enum: [video, image, alpha_video] }
+        name: { type: string }
+        path: { type: string }
+        thumb: { type: string }
+        sha256: { type: string }
+        size: { type: integer }
+        width: { type: integer }
+        height: { type: integer }
+        durationS: { type: number }
+        durSec: { type: integer, description: "секунд показа: видео — своя длина, картинка — 5 (авто)" }
+        createdAt: { type: string, format: date-time }
+    Creative:
+      type: object
+      properties:
+        kind: { type: string, enum: [standard, alpha_overlay, alpha_fullscreen] }
+        assetId: { type: string }
+        overlayAssetId: { type: string }
+        durSec: { type: integer }
+        fit: { type: string, enum: [cover, contain] }
+    CampaignTarget:
+      type: object
+      properties:
+        playerId: { type: string }
+        slotPos: { type: integer, description: "0 = авто-назначение младшей свободной позиции; >0 = явная позиция" }
+    Campaign:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        partnerId: { type: string }
+        partnerName: { type: string, readOnly: true }
+        contractSlotId: { type: string }
+        startDate: { type: string, example: "2026-07-01" }
+        endDate: { type: string, example: "2026-07-31" }
+        slotsPerPlayer: { type: integer, default: 1 }
+        status: { type: string, enum: [draft, scheduled, active, completed, canceled], description: "управляется системой: создание всегда scheduled, active выставляет успешная раздача (§8); в запросах поле игнорируется", readOnly: true }
+        creative: { $ref: "#/components/schemas/Creative" }
+        targets:
+          type: array
+          items: { $ref: "#/components/schemas/CampaignTarget" }
+    ValidateReport:
+      type: object
+      properties:
+        ok: { type: boolean }
+        players:
+          type: array
+          items:
+            type: object
+            properties:
+              playerId: { type: string }
+              ok: { type: boolean }
+              assigned: { type: array, items: { type: integer } }
+              free: { type: integer }
+              conflicts:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    campaignId: { type: string }
+                    partnerId: { type: string }
+                    partnerName: { type: string }
+                    slotPos: { type: integer }
+                    dates: { type: string }
+                    reason: { type: string }
+    CompiledPlaylist:
+      type: object
+      properties:
+        id: { type: string, example: "hub-ad" }
+        playerId: { type: string }
+        date: { type: string }
+        loop: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              assetId: { type: string }
+              durSec: { type: integer }
+              fit: { type: string }
+              overlay: { type: string }
+              overlayTarget: { type: string }
+              creativeId: { type: string }
+              partnerId: { type: string }
+              contractSlotId: { type: string }
+              slotPos: { type: integer }
+              campaignName: { type: string }
+              partnerName: { type: string }
+    SyncState:
+      type: object
+      properties:
+        playerId: { type: string }
+        day: { type: string }
+        status: { type: string, enum: [pending, syncing, synced, failed] }
+        reason: { type: string }
+        items: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+        code: { type: string }
+paths:
+  /api/health:
+    get:
+      tags: [players]
+      summary: Health
+      responses: { "200": { description: ok } }
+  /api/time:
+    get:
+      tags: [settings]
+      summary: Текущее время hub (источник истины для парка, spec_7.1)
+      description: >
+        Возвращает время hub в настроенной TZ с учётом ручной коррекции часов.
+        Плеер держит offset по этому ответу. Открыт, не кэшируется.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ServerTime" } } } }
+  /api/settings:
+    get:
+      tags: [settings]
+      summary: Настройки hub (TZ + коррекция часов)
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } } }
+    put:
+      tags: [settings]
+      summary: Обновить настройки (частично); применяется к живым часам сразу
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } } }
+        "422": { description: "BAD_TIMEZONE — невалидная IANA-таймзона", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/players:
+    get:
+      tags: [players]
+      summary: Список плееров
+      responses:
+        "200":
+          description: ok
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Player" } } } }
+    post:
+      tags: [players]
+      summary: Создать/обновить плеер (upsert по id)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } }
+        "400": { description: bad request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "DUPLICATE_BASE_URL / DUPLICATE_NAME — адрес и имя экрана уникальны в реестре", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "BAD_PLAYER_ID — id pull-плеера не subject-safe (spec_7.3)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/players/zones:
+    post:
+      tags: [players]
+      summary: Живые зоны плеера по baseUrl (для выбора adZoneId в форме реестра)
+      description: Hub проксирует GET /api/zones плеера — источник истины остаётся в БД плеера.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [baseUrl]
+              properties:
+                baseUrl: { type: string, example: "http://10.0.0.5:8080" }
+                apiToken: { type: string, description: "bearer-токен плеера (если задан)" }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/PlayerZone" } } } } }
+        "400": { description: bad request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: player unreachable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/players/gen-id:
+    get:
+      tags: [players]
+      summary: Subject-safe id-slug из имени (spec_7.3 §3.1)
+      description: "Транслитерирует имя в slug под ^[A-Za-z0-9_-]+$ и гарантирует уникальность по реестру (суффикс -2/-3). Помощник формы для pull-плееров (id уходит в subject ledcast.pl.<id>)."
+      parameters:
+        - { name: from, in: query, schema: { type: string }, description: "имя экрана; пусто → screen-<rand>" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { id: { type: string, example: "ekran-5-abaya" } }
+  /api/players/{id}:
+    get:
+      tags: [players]
+      summary: Плеер по id
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } }
+        "404": { description: not found }
+    put:
+      tags: [players]
+      summary: Обновить плеер
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } }
+      responses:
+        "200": { description: ok }
+        "409": { description: "DUPLICATE_BASE_URL / DUPLICATE_NAME", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [players]
+      summary: Удалить плеер
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: no content }, "404": { description: not found } }
+  /api/players/{id}/ping:
+    post:
+      tags: [players]
+      summary: Пинг плеера (обновить online/offline)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Player" } } } } }
+  /api/players/{id}/playlist:
+    get:
+      tags: [players]
+      summary: Собранный дневной ad-плейлист (spec_6 §6)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: date, in: query, schema: { type: string }, description: "YYYY-MM-DD (по умолч. сегодня)" }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/CompiledPlaylist" } } } }
+  /api/players/{id}/plan:
+    get:
+      tags: [players]
+      summary: Недельный бандл плана для pull-раздачи (spec_7.2 §4)
+      description: >
+        Плейлисты по дням [from..from+horizonDays-1] + дедуплицированный манифест
+        медиа по sha256 + serverTime + стабильная revision. Медиа адресуются по
+        контент-адресу. Per-player auth (spec_7.9 §3.2): bearer обязан совпасть с
+        pull-токеном этого плеера (нет → 401, чужой → 403). Ответ несёт
+        ETag=revision; повтор с If-None-Match → 304 без тела.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string }, description: "YYYY-MM-DD; по умолч. дата hub" }
+        - { name: If-None-Match, in: header, schema: { type: string }, description: "ETag прошлого бандла (revision) — при совпадении 304" }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/PlanBundle" } } } }
+        "304": { description: "Not Modified — revision не изменилась" }
+        "400": { description: "невалидный from" }
+        "401": { description: "UNAUTHORIZED — нет токена" }
+        "403": { description: "FORBIDDEN — токен не совпал с pull-токеном плеера" }
+        "404": { description: "плеер не найден" }
+  /api/players/{id}/report:
+    post:
+      tags: [players]
+      summary: Снапшот-репорт от pull-плеера (spec_7.7; приём — spec_7.8)
+      description: >
+        Плеер за NAT исходящим HTTP шлёт ack ревизии + heartbeat + что играет +
+        готовность медиа. Best-effort, идемпотентно (hub хранит последний).
+        Per-player auth (spec_7.9 §3.2): bearer = pull-токен плеера (нет → 401,
+        чужой → 403). Мягкий rate-cap (spec_7.9 §5): чаще --report-min-interval
+        (по умолч. 5с) → 429 + Retry-After.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/PlayerReport" } } }
+      responses:
+        "200": { description: принято }
+        "401": { description: "UNAUTHORIZED — нет токена" }
+        "403": { description: "FORBIDDEN — токен не совпал с pull-токеном плеера" }
+        "404": { description: "плеер не найден" }
+        "409": { description: "NOT_PULL — репорты только от pull-плееров" }
+        "429": { description: "RATE_LIMITED — репорты слишком часто (Retry-After)" }
+  /api/players/{id}/provision:
+    get:
+      tags: [players]
+      summary: Конфиг-бандл pull-плеера (spec_7.9 §4.1)
+      description: >
+        Секреты для конфигурации плеера: hubUrl, pull-токен, natsUrl, subject
+        ledcast.pl.<id> и (если hub хранит) содержимое <id>.creds. Только для
+        pull-плееров. Под админ-токеном (обязателен и на GET — отдаёт секреты).
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ProvisionBundle" } } } }
+        "401": { description: "UNAUTHORIZED — нужен админ-токен" }
+        "404": { description: "плеер не найден" }
+        "409": { description: "NOT_PULL — провижн только для pull-плееров" }
+  /api/players/{id}/rotate-token:
+    post:
+      tags: [players]
+      summary: Ротировать pull-токен плеера (spec_7.9 §3.1)
+      description: "Выдаёт новый pull-токен; старый немедленно инвалидируется. Возвращает свежий конфиг-бандл. Под админ-токеном."
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ProvisionBundle" } } } }
+        "401": { description: "UNAUTHORIZED — нужен админ-токен" }
+        "404": { description: "плеер не найден" }
+        "409": { description: "NOT_PULL — токен только для pull-плееров" }
+  /api/players/{id}/runtime:
+    get:
+      tags: [players]
+      summary: Рантайм одного pull-плеера (spec_7.8)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/RuntimeView" } } } }
+        "404": { description: "нет репортов от плеера" }
+  /api/players/{id}/sync:
+    get:
+      tags: [sync]
+      summary: Состояние раздачи плеера
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/SyncState" } } } } }
+    post:
+      tags: [sync]
+      summary: Раздать собранный плейлист на плеер (spec_6 §8)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: date, in: query, schema: { type: string } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/SyncState" } } } } }
+  /api/sync:
+    get:
+      tags: [sync]
+      summary: Дашборд состояний раздачи
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/SyncState" } } } } } }
+    post:
+      tags: [sync]
+      summary: Раздать весь push-парк
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: date, in: query, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /api/runtime:
+    get:
+      tags: [sync]
+      summary: Рантайм pull-парка — что играет на каждом экране (spec_7.8)
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RuntimeView" } } } } }
+  /api/partners:
+    get:
+      tags: [partners]
+      summary: Список партнёров
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Partner" } } } } } }
+    post:
+      tags: [partners]
+      summary: Создать/переименовать партнёра
+      security: [{ bearerAuth: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Partner" } } } }
+      responses: { "200": { description: ok } }
+  /api/partners/{id}:
+    delete:
+      tags: [partners]
+      summary: Удалить партнёра (только без роликов и кампаний)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: no content }
+        "409": { description: "PARTNER_IN_USE — у партнёра есть ролики или кампании", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/partners/{id}/assets:
+    get:
+      tags: [partners]
+      summary: Ролики партнёра (личная библиотека, §4.5/§7)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Asset" } } } } }
+        "404": { description: partner not found }
+  /api/assets:
+    get:
+      tags: [assets]
+      summary: Медиатека hub (с partnerId — библиотека одного партнёра)
+      parameters: [{ name: partnerId, in: query, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Asset" } } } } } }
+    post:
+      tags: [assets]
+      summary: Загрузить ролик партнёру (multipart, partnerId обязателен)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, partnerId]
+              properties:
+                file: { type: string, format: binary }
+                partnerId: { type: string, description: "владелец ролика (§4.5)" }
+                kind: { type: string }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: "#/components/schemas/Asset" } } } }
+        "400": { description: "partnerId или file отсутствуют" }
+        "422": { description: "UNKNOWN_PARTNER / INGEST_FAILED" }
+  /api/assets/{id}:
+    delete:
+      tags: [assets]
+      summary: Удалить ролик (если не занят кампаниями)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: no content }
+        "409": { description: "ASSET_IN_USE — ролик в scheduled/active кампаниях", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/occupancy:
+    get:
+      tags: [campaigns]
+      summary: Занятость позиций по экранам на период (матрица планнера, §9.2)
+      parameters:
+        - { name: players, in: query, required: true, schema: { type: string }, description: "id экранов через запятую" }
+        - { name: start, in: query, required: true, schema: { type: string }, description: "YYYY-MM-DD" }
+        - { name: end, in: query, required: true, schema: { type: string }, description: "YYYY-MM-DD" }
+        - { name: exclude, in: query, schema: { type: string }, description: "id редактируемой кампании (её брони не считаются)" }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    playerId: { type: string }
+                    name: { type: string }
+                    adSlots: { type: integer }
+                    occupied:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          slotPos: { type: integer }
+                          campaignId: { type: string }
+                          partnerId: { type: string }
+                          partnerName: { type: string }
+                          startDate: { type: string }
+                          endDate: { type: string }
+        "400": { description: bad request }
+  /api/campaigns:
+    get:
+      tags: [campaigns]
+      summary: Список кампаний
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Campaign" } } } } } }
+    post:
+      tags: [campaigns]
+      summary: Создать/обновить кампанию (с гейтом конфликтов слотов)
+      security: [{ bearerAuth: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Campaign" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Campaign" } } } }
+        "409":
+          description: "SLOT_CONFLICT — нет свободной позиции; тело содержит поплеерный отчёт"
+          content: { application/json: { schema: { $ref: "#/components/schemas/ValidateReport" } } }
+        "422": { description: "INVALID_CAMPAIGN / UNKNOWN_PLAYER / UNKNOWN_ASSET / ASSET_PARTNER_MISMATCH (ролик чужого партнёра, §5.5)" }
+  /api/campaigns/validate:
+    post:
+      tags: [campaigns]
+      summary: Dry-run гейта конфликтов (для планнера) — без записи (spec_6 §5.3)
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Campaign" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ValidateReport" } } } }
+  /api/campaigns/{id}:
+    get:
+      tags: [campaigns]
+      summary: Кампания по id
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok }, "404": { description: not found } }
+    put:
+      tags: [campaigns]
+      summary: Обновить кампанию (тот же гейт)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Campaign" } } } }
+      responses: { "200": { description: ok }, "409": { description: SLOT_CONFLICT } }
+    delete:
+      tags: [campaigns]
+      summary: Удалить кампанию (освобождает позиции)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: no content } }

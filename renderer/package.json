@@ -1,0 +1,19 @@
+{
+  "name": "ledcast-renderer",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "ledcast renderer (Chromium kiosk SPA): зоны + альфа-слои, 1:1 рендер",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "html2canvas": "^1.4.1"
+  }
+}

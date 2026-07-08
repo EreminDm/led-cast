@@ -1,0 +1,135 @@
+package store
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+
+	"ledcasthub/internal/model"
+)
+
+// CompileBundle собирает план плеера на горизонт `[from .. from+horizonDays-1]`
+// (spec_7.2 §4). Для каждого дня переиспользует CompilePlaylist, заменяет hub-id
+// ассетов на контент-адрес (sha256), собирает дедуплицированный манифест медиа и
+// считает стабильную revision (§4.2). Пустые дни включаются (items: []).
+//
+// serverTime/generatedAt заполняет вызывающий (у него hubclock) — в revision они
+// не входят. publicBaseURL пуст → в манифесте только относительный path.
+func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBaseURL string) (model.PlanBundle, error) {
+	if horizonDays < 1 {
+		horizonDays = model.DefaultPlanHorizonDays
+	}
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return model.PlanBundle{}, err
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(publicBaseURL), "/")
+
+	bundle := model.PlanBundle{
+		PlayerID:    playerID,
+		HorizonDays: horizonDays,
+		Days:        make([]model.PlanDay, 0, horizonDays),
+		Media:       []model.PlanMedia{},
+	}
+
+	// Кэш hub-ассетов на весь бандл: nil = ассета нет в медиатеке.
+	assetCache := map[string]*model.Asset{}
+	resolve := func(hubAssetID string) *model.Asset {
+		if hubAssetID == "" {
+			return nil
+		}
+		if a, ok := assetCache[hubAssetID]; ok {
+			return a
+		}
+		a, err := s.GetAsset(hubAssetID)
+		if err != nil {
+			assetCache[hubAssetID] = nil
+			return nil
+		}
+		assetCache[hubAssetID] = &a
+		return &a
+	}
+
+	// Манифест: одна запись на уникальный sha за весь горизонт.
+	mediaSeen := map[string]bool{}
+	addMedia := func(a *model.Asset) {
+		if a == nil || a.SHA256 == "" || mediaSeen[a.SHA256] {
+			return
+		}
+		mediaSeen[a.SHA256] = true
+		m := model.PlanMedia{
+			SHA256: a.SHA256, Size: a.Size, Kind: a.Kind, Name: a.Name,
+			Path: a.Path, DurSec: a.DurSec, Width: a.Width, Height: a.Height,
+		}
+		if baseURL != "" {
+			m.URL = baseURL + "/media/" + a.Path
+		}
+		bundle.Media = append(bundle.Media, m)
+	}
+
+	for i := 0; i < horizonDays; i++ {
+		date := start.AddDate(0, 0, i).Format("2006-01-02")
+		pl, err := s.CompilePlaylist(playerID, date)
+		if err != nil {
+			return model.PlanBundle{}, err
+		}
+		day := model.PlanDay{
+			Date:     date,
+			Playlist: model.PlanPlaylist{ID: pl.ID, Loop: pl.Loop, Items: []model.PlanItem{}},
+		}
+		for _, it := range pl.Items {
+			asset := resolve(it.AssetID)
+			if asset == nil {
+				continue // ассет пропал из медиатеки — слот в план не попадает
+			}
+			pi := model.PlanItem{
+				AssetSha:       asset.SHA256,
+				OverlayTarget:  it.OverlayTarget,
+				DurSec:         it.DurSec,
+				Fit:            it.Fit,
+				CreativeID:     it.CreativeID,
+				PartnerID:      it.PartnerID,
+				ContractSlotID: it.ContractSlotID,
+			}
+			addMedia(asset)
+			if it.Overlay != "" {
+				if ov := resolve(it.Overlay); ov != nil {
+					pi.OverlaySha = ov.SHA256
+					addMedia(ov)
+				}
+			}
+			day.Playlist.Items = append(day.Playlist.Items, pi)
+		}
+		bundle.Days = append(bundle.Days, day)
+	}
+
+	// Стабильный порядок манифеста — по sha, независимо от порядка встречи по дням.
+	sort.Slice(bundle.Media, func(i, j int) bool { return bundle.Media[i].SHA256 < bundle.Media[j].SHA256 })
+
+	rev, err := planRevision(bundle)
+	if err != nil {
+		return model.PlanBundle{}, err
+	}
+	bundle.Revision = rev
+	return bundle, nil
+}
+
+// planRevision — sha256 канонического JSON контента плана (spec_7.2 §4.2): только
+// days/media/horizonDays, без serverTime/generatedAt (иначе менялся бы каждый
+// запрос). Тот же идентификатор уходит в nudge (7.3).
+func planRevision(b model.PlanBundle) (string, error) {
+	payload := struct {
+		Days        []model.PlanDay   `json:"days"`
+		Media       []model.PlanMedia `json:"media"`
+		HorizonDays int               `json:"horizonDays"`
+	}{b.Days, b.Media, b.HorizonDays}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}

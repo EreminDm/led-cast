@@ -1,0 +1,21 @@
+[Unit]
+Description=ledcast kiosk (cage + Chromium на HDMI)
+After=ledcast-backend.service systemd-user-sessions.service
+Wants=ledcast-backend.service
+
+[Service]
+Type=simple
+User=ledcast
+# Запуск на физическом терминале/seat (нужно для cage/Wayland).
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+ExecStart=/opt/ledcast/deploy/kiosk-start.sh
+Restart=always
+RestartSec=2
+# Watchdog перезапускает этот юнит при пропадании heartbeat (см. ledcast-watchdog).
+
+[Install]
+WantedBy=graphical.target

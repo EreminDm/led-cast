@@ -1,0 +1,33 @@
+# ledcast player — запуск ГОТОВОГО образа из ghcr (репозиторий на машине НЕ нужен).
+# Скопируй на удалённую машину ТОЛЬКО этот файл + .env:
+#
+#   mkdir ledcast && cd ledcast
+#   # положить сюда docker-compose.release.yml и .env
+#   docker login ghcr.io                      # если образ приватный
+#   docker compose -f docker-compose.release.yml up -d
+#
+# Обновление: docker compose -f docker-compose.release.yml pull && up -d
+
+services:
+  player:
+    # Образ из GitHub Container Registry. Задай LEDCAST_IMAGE в .env
+    # (напр. ghcr.io/<owner>/ledcast-player:v0.9.0 — лучше пин конкретной версии).
+    image: ${LEDCAST_IMAGE:-ghcr.io/OWNER/ledcast-player:latest}
+    container_name: ledcast-player
+    restart: unless-stopped
+    pull_policy: always
+
+    ports:
+      - "8080:8080"
+
+    env_file:
+      - .env
+
+    volumes:
+      - ledcast-data:/data
+      # - ./player.creds:/data/nats.creds:ro
+
+    stop_grace_period: 15s
+
+volumes:
+  ledcast-data:

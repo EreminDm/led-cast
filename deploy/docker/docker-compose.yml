@@ -1,0 +1,45 @@
+# ledcast player — pull-режим за NAT (spec_7). Один сервис: backend + renderer
+# (/) + admin (/admin/). Kiosk/LED-экран смотрит на http://<host>:8080/.
+#
+#   cd deploy/docker
+#   cp .env.example .env      # заполнить id/hub/token из «Экраны → Конфиг» в hub
+#   docker compose up -d --build
+#
+# Данные (БД + медиа) — в именованном volume ledcast-data, переживают рестарты.
+
+services:
+  player:
+    build:
+      # Контекст — корень репозитория (нужны backend/ renderer/ admin/).
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: ledcast-player:latest
+    container_name: ledcast-player
+
+    # Автоперезапуск: при падении процесса И после ребута хоста; НЕ поднимает,
+    # если остановлен вручную (docker compose stop). Альтернативы: always | on-failure.
+    restart: unless-stopped
+
+    # Экран/kiosk подключается сюда. Ограничь интерфейсом, если хост публичный,
+    # напр. "127.0.0.1:8080:8080" (kiosk на том же хосте).
+    ports:
+      - "8080:8080"
+
+    env_file:
+      - .env
+
+    volumes:
+      - ledcast-data:/data
+      # NATS-creds (если hub ими управляет) — раскомментируй и положи файл рядом:
+      # - ./player.creds:/data/nats.creds:ro
+
+    # Мягкие лимиты ресурсов (по желанию; ingest ffmpeg прожорлив к CPU).
+    # deploy:
+    #   resources:
+    #     limits:
+    #       memory: 1g
+
+    stop_grace_period: 15s
+
+volumes:
+  ledcast-data:

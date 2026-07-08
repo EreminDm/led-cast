@@ -1,0 +1,1218 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, mediaUrl, parseApiError } from "../api";
+import type {
+  Asset,
+  Campaign,
+  CreativeKind,
+  Partner,
+  Player,
+  PlayerOccupancy,
+  SlotBooking,
+  ValidateReport,
+} from "../types";
+import { Field } from "./Players";
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+const blankCampaign = (): Campaign => ({
+  name: "",
+  partnerId: "",
+  contractSlotId: "",
+  startDate: today(),
+  endDate: today(),
+  slotsPerPlayer: 1,
+  status: "scheduled",
+  creative: { kind: "standard", assetId: "", overlayAssetId: "", durSec: 0, fit: "cover" },
+  targets: [],
+});
+
+const PALETTE = ["#0ea5e9", "#f43f5e", "#22c55e", "#eab308", "#a855f7", "#f97316", "#14b8a6", "#ec4899"];
+function partnerColor(id: string): string {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+// Календарь показывает не больше 6 недель — дальше планировать посуточно
+// всё равно неудобно; сохранение работает для любого периода.
+const MAX_CAL_DAYS = 42;
+
+// isoLocal форматирует дату в YYYY-MM-DD по ЛОКАЛЬНОМУ времени —
+// toISOString() здесь нельзя: он в UTC и сдвигает день (Алматы = UTC+5).
+function isoLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// dateRange перечисляет ISO-дни [start,end] включительно (с потолком).
+function dateRange(start: string, end: string, cap = MAX_CAL_DAYS): string[] {
+  if (!start || !end || end < start) return [];
+  const out: string[] = [];
+  const d = new Date(start + "T00:00:00");
+  const stop = new Date(end + "T00:00:00");
+  while (d <= stop && out.length < cap) {
+    out.push(isoLocal(d));
+    d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+
+const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const weekday = (iso: string) => WEEKDAYS[new Date(iso + "T00:00:00").getDay()];
+const fmtDay = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+const pickKey = (playerId: string, date: string) => `${playerId}|${date}`;
+
+export function Campaigns({
+  players,
+  autoNew,
+  initialTargets = [],
+}: {
+  players: Player[];
+  autoNew?: boolean;
+  initialTargets?: string[];
+}) {
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [err, setErr] = useState("");
+
+  // --- Черновик кампании (состояние поднято сюда: форма справа + большой
+  // блок посуточного планирования ниже работают с одними данными).
+  const [draft, setDraft] = useState<Campaign | null>(null);
+  const [screens, setScreens] = useState<string[]>([]); // выбранные экраны
+  const [mode, setMode] = useState<"auto" | "manual">("auto");
+  // Ручные посуточные позиции: `${playerId}|${date}` → slotPos (одна на день).
+  const [picks, setPicks] = useState<Record<string, number>>({});
+  const [report, setReport] = useState<ValidateReport | null>(null);
+  const [occ, setOcc] = useState<PlayerOccupancy[]>([]);
+
+  const startEdit = useCallback((c: Campaign) => {
+    setDraft(c);
+    setScreens([...new Set(c.targets.map((t) => t.playerId))]);
+    const loaded: Record<string, number> = {};
+    for (const t of c.targets) if (t.slotPos > 0 && t.date) loaded[pickKey(t.playerId, t.date)] = t.slotPos;
+    setPicks(loaded);
+    setMode(Object.keys(loaded).length ? "manual" : "auto");
+    setReport(null);
+  }, []);
+
+  useEffect(() => {
+    if (autoNew) startEdit({ ...blankCampaign(), targets: initialTargets.map((id) => ({ playerId: id, slotPos: 0 })) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [c, p] = await Promise.all([api.campaigns(), api.partners()]);
+      setCampaigns(c);
+      setPartners(p);
+    } catch (e) {
+      setErr(parseApiError(e).message);
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const set = (patch: Partial<Campaign>) => setDraft((p) => (p ? { ...p, ...patch } : p));
+
+  const days = useMemo(() => (draft ? dateRange(draft.startDate, draft.endDate) : []), [draft?.startDate, draft?.endDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const datesOK = !!draft && !!draft.startDate && !!draft.endDate && draft.startDate <= draft.endDate;
+
+  // Цели для валидации/сохранения из (режим, экраны, посуточные позиции).
+  const targets = useMemo(() => {
+    if (!draft) return [];
+    if (mode === "auto") return screens.map((id) => ({ playerId: id, slotPos: 0 }));
+    return screens.flatMap((id) =>
+      days.filter((d) => picks[pickKey(id, d)]).map((d) => ({ playerId: id, slotPos: picks[pickKey(id, d)], date: d })),
+    );
+  }, [draft, mode, screens, picks, days]);
+
+  // Занятость (позиция, день) по выбранным экранам — вход матрицы и календаря.
+  useEffect(() => {
+    if (!draft || !screens.length || !datesOK) {
+      setOcc([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      api.occupancy(screens, draft.startDate, draft.endDate, draft.id).then(setOcc).catch(() => setOcc([]));
+    }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(screens), draft?.startDate, draft?.endDate, draft?.id]);
+  const occByPlayer = useMemo(() => Object.fromEntries(occ.map((o) => [o.playerId, o])), [occ]);
+
+  // Живая валидация (spec_6 §5.3).
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (timer.current) clearTimeout(timer.current);
+    if (!draft || targets.length === 0 || !datesOK) {
+      setReport(null);
+      return;
+    }
+    timer.current = setTimeout(async () => {
+      try {
+        setReport(await api.validateCampaign({ ...draft, name: draft.name || "—", targets }));
+      } catch (e) {
+        setReport(parseApiError(e).report ?? null);
+      }
+    }, 350);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.startDate, draft?.endDate, JSON.stringify(targets)]);
+  const planByPlayer = useMemo(
+    () => Object.fromEntries((report?.players ?? []).map((p) => [p.playerId, p])),
+    [report],
+  );
+
+  // Переход в ручной режим: стартуем с текущей авто-раскладки из отчёта,
+  // чтобы пользователь корректировал, а не начинал с нуля.
+  const seedManual = useCallback(() => {
+    if (mode === "manual") return;
+    const seeded: Record<string, number> = {};
+    for (const pp of report?.players ?? [])
+      for (const a of pp.assigned) seeded[pickKey(pp.playerId, a.date)] = a.slotPos;
+    setPicks(seeded);
+    setMode("manual");
+  }, [mode, report]);
+
+  const switchMode = (m: "auto" | "manual") => {
+    if (m === "manual") seedManual();
+    else {
+      setMode("auto");
+      setPicks({});
+    }
+  };
+
+  // Клик по ячейке (экран, день, позиция): одна позиция на день — повторный
+  // клик снимает, клик по другой позиции переставляет.
+  const pickDay = (playerId: string, date: string, pos: number) => {
+    seedManual();
+    setPicks((prev) => {
+      const key = pickKey(playerId, date);
+      const next = { ...prev };
+      if (next[key] === pos) delete next[key];
+      else next[key] = pos;
+      return next;
+    });
+  };
+
+  // Клик по сводной матрице: позиция на все дни (или снять со всех).
+  const pickAll = (playerId: string, pos: number) => {
+    seedManual();
+    setPicks((prev) => {
+      const next = { ...prev };
+      const allSet = days.every((d) => next[pickKey(playerId, d)] === pos);
+      for (const d of days) {
+        const key = pickKey(playerId, d);
+        if (allSet) delete next[key];
+        else next[key] = pos;
+      }
+      return next;
+    });
+  };
+
+  const toggleScreen = (id: string) => {
+    setScreens((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setPicks((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(id + "|"))));
+  };
+
+  const conflicts = report ? !report.ok : false;
+  const manualIncomplete =
+    mode === "manual" && screens.some((id) => days.some((d) => !picks[pickKey(id, d)]));
+
+  const close = () => {
+    setDraft(null);
+    setScreens([]);
+    setPicks({});
+    setReport(null);
+  };
+
+  return (
+    <div className="space-y-8">
+      {err && <div className="text-xs text-rose-400 break-all">{err}</div>}
+      <div className="grid lg:grid-cols-[1fr_24rem] gap-6 items-start">
+        <CampaignList
+          campaigns={campaigns}
+          players={players}
+          onNew={() => startEdit(blankCampaign())}
+          onEdit={startEdit}
+          onDelete={async (id) => {
+            if (confirm("Удалить кампанию?")) {
+              await api.deleteCampaign(id);
+              await refresh();
+            }
+          }}
+        />
+        {draft && (
+          <CampaignForm
+            c={draft}
+            set={set}
+            partners={partners}
+            players={players}
+            screens={screens}
+            toggleScreen={toggleScreen}
+            mode={mode}
+            switchMode={switchMode}
+            targets={targets}
+            conflicts={conflicts}
+            manualIncomplete={manualIncomplete}
+            onSaved={async () => {
+              close();
+              await refresh();
+            }}
+            onCancel={close}
+            setReport={setReport}
+          />
+        )}
+      </div>
+
+      {/* Большой блок посуточного планирования — отдельно от формы создания. */}
+      {draft && screens.length > 0 && datesOK && (
+        <SlotPlanner
+          players={players.filter((p) => screens.includes(p.id))}
+          days={days}
+          longPeriod={!!draft && dateRange(draft.startDate, draft.endDate, 9999).length > MAX_CAL_DAYS}
+          occByPlayer={occByPlayer}
+          picks={picks}
+          mode={mode}
+          planByPlayer={planByPlayer}
+          onPickDay={pickDay}
+          onPickAll={pickAll}
+        />
+      )}
+
+      <OccupancyGrid players={players} campaigns={campaigns} />
+    </div>
+  );
+}
+
+function CampaignList({
+  campaigns,
+  players,
+  onNew,
+  onEdit,
+  onDelete,
+}: {
+  campaigns: Campaign[];
+  players: Player[];
+  onNew: () => void;
+  onEdit: (c: Campaign) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [nameQ, setNameQ] = useState("");
+  const [selPartners, setSelPartners] = useState<string[]>([]);
+  const [selStatuses, setSelStatuses] = useState<string[]>([]);
+  const [detail, setDetail] = useState<Campaign | null>(null);
+
+  const partnerOpts = useMemo(() => {
+    const seen = new Set<string>();
+    const opts: { value: string; label: string }[] = [];
+    for (const c of campaigns) {
+      if (c.partnerId && !seen.has(c.partnerId)) {
+        seen.add(c.partnerId);
+        opts.push({ value: c.partnerId, label: c.partnerName || c.partnerId });
+      }
+    }
+    return opts.sort((a, b) => a.label.localeCompare(b.label));
+  }, [campaigns]);
+
+  const filtered = useMemo(() => {
+    const q = nameQ.toLowerCase();
+    return campaigns.filter((c) => {
+      if (q && !c.name.toLowerCase().includes(q)) return false;
+      if (selPartners.length && !selPartners.includes(c.partnerId)) return false;
+      if (selStatuses.length && !selStatuses.includes(c.status)) return false;
+      return true;
+    });
+  }, [campaigns, nameQ, selPartners, selStatuses]);
+
+  const hasFilter = !!nameQ || selPartners.length > 0 || selStatuses.length > 0;
+
+  return (
+    <section>
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-semibold text-white/70">
+          Кампании{hasFilter ? ` (${filtered.length} из ${campaigns.length})` : ` (${campaigns.length})`}
+        </h2>
+        <button className="btn-sky" onClick={onNew}>
+          + Кампания
+        </button>
+      </div>
+
+      {/* Фильтры */}
+      <div className="flex flex-wrap gap-2 mb-3">
+        <input
+          className="input flex-1 min-w-[160px]"
+          placeholder="Поиск по названию…"
+          value={nameQ}
+          onChange={(e) => setNameQ(e.target.value)}
+        />
+        <MultiSelect
+          label="Партнёр"
+          options={partnerOpts}
+          selected={selPartners}
+          onChange={setSelPartners}
+        />
+        <MultiSelect
+          label="Статус"
+          options={[
+            { value: "scheduled", label: "запланирована" },
+            { value: "active", label: "активна" },
+            { value: "completed", label: "завершена" },
+            { value: "canceled", label: "отменена" },
+          ]}
+          selected={selStatuses}
+          onChange={setSelStatuses}
+        />
+      </div>
+
+      <div className="overflow-x-auto rounded border border-white/10">
+        <table className="w-full text-sm">
+          <thead className="bg-white/5 text-white/50 text-xs">
+            <tr>
+              <th className="text-left px-3 py-2">Кампания</th>
+              <th className="text-left px-3 py-2">Партнёр</th>
+              <th className="text-left px-3 py-2">Период</th>
+              <th className="text-center px-3 py-2">Экраны</th>
+              <th className="text-left px-3 py-2">Статус</th>
+              <th className="px-3 py-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((c) => {
+              const screenCount = new Set(c.targets.map((t) => t.playerId)).size;
+              return (
+                <tr
+                  key={c.id}
+                  className="border-t border-white/5 cursor-pointer hover:bg-white/[0.03] transition-colors"
+                  onClick={() => setDetail(c)}
+                >
+                  <td className="px-3 py-2">
+                    <div className="font-medium">{c.name}</div>
+                    <div className="text-xs text-white/40">{c.creative?.kind ?? "—"}</div>
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full" style={{ background: partnerColor(c.partnerId) }} />
+                      {c.partnerName || c.partnerId || "—"}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 text-xs text-white/60">
+                    {c.startDate} → {c.endDate}
+                  </td>
+                  <td className="px-3 py-2 text-center tabular-nums">{screenCount}</td>
+                  <td className="px-3 py-2">
+                    <StatusChip status={c.status} />
+                  </td>
+                  <td
+                    className="px-3 py-2 whitespace-nowrap text-right"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {c.status !== "completed" && c.status !== "canceled" && (
+                      <button className="btn-ghost mr-1" onClick={() => onEdit(c)}>
+                        Изм.
+                      </button>
+                    )}
+                    {c.status !== "completed" && (
+                      <button className="btn-danger" onClick={() => c.id && onDelete(c.id)}>
+                        ✕
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-white/30">
+                  {hasFilter ? "Ничего не найдено — измените фильтры." : "Пока нет кампаний."}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {detail && (
+        <CampaignDetail
+          campaign={detail}
+          players={players}
+          onClose={() => setDetail(null)}
+          onEdit={() => {
+            setDetail(null);
+            onEdit(detail);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function CampaignForm({
+  c,
+  set,
+  partners,
+  players,
+  screens,
+  toggleScreen,
+  mode,
+  switchMode,
+  targets,
+  conflicts,
+  manualIncomplete,
+  onSaved,
+  onCancel,
+  setReport,
+}: {
+  c: Campaign;
+  set: (patch: Partial<Campaign>) => void;
+  partners: Partner[];
+  players: Player[];
+  screens: string[];
+  toggleScreen: (id: string) => void;
+  mode: "auto" | "manual";
+  switchMode: (m: "auto" | "manual") => void;
+  targets: Campaign["targets"];
+  conflicts: boolean;
+  manualIncomplete: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+  setReport: (r: ValidateReport | null) => void;
+}) {
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const setCreative = (patch: Partial<NonNullable<Campaign["creative"]>>) =>
+    set({ creative: { ...c.creative!, ...patch } });
+
+  // Жёсткая привязка контента (spec_6 §4.5/§9.2): только ролики партнёра.
+  const [assets, setAssets] = useState<Asset[]>([]);
+  useEffect(() => {
+    if (!c.partnerId) {
+      setAssets([]);
+      return;
+    }
+    api.partnerAssets(c.partnerId).then(setAssets).catch(() => setAssets([]));
+  }, [c.partnerId]);
+
+  const pickPartner = (partnerId: string) =>
+    set({ partnerId, creative: { ...c.creative!, assetId: "", overlayAssetId: "", durSec: 0 } });
+  const pickAsset = (assetId: string) => {
+    const a = assets.find((x) => x.id === assetId);
+    setCreative({ assetId, durSec: a?.durSec ?? 0 });
+  };
+
+  // Поиск по экранам: динамическая фильтрация (на ~100 экранах без него никак).
+  const [screenQuery, setScreenQuery] = useState("");
+  const visiblePlayers = players.filter(
+    (p) =>
+      p.name.toLowerCase().includes(screenQuery.toLowerCase()) ||
+      p.id.toLowerCase().includes(screenQuery.toLowerCase()),
+  );
+
+  // Даты: конечная не может быть раньше начальной — подтягивается автоматически.
+  const setStart = (startDate: string) =>
+    set(c.endDate && startDate > c.endDate ? { startDate, endDate: startDate } : { startDate });
+  const setEnd = (endDate: string) => set(endDate < c.startDate ? { endDate: c.startDate } : { endDate });
+
+  const canSave =
+    c.partnerId !== "" && c.name.trim() !== "" && screens.length > 0 && c.creative?.assetId !== "" && !conflicts && !manualIncomplete;
+
+  async function save() {
+    setSaving(true);
+    setErr("");
+    try {
+      await api.saveCampaign({ ...c, targets });
+      onSaved();
+    } catch (e) {
+      const p = parseApiError(e);
+      if (p.report) setReport(p.report);
+      setErr(p.code === "SLOT_CONFLICT" ? "Конфликт слотов — устраните в календаре ниже и сохраните заново." : p.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <aside className="rounded border border-white/10 p-4 h-fit lg:sticky lg:top-6 space-y-2">
+      <h3 className="text-sm font-semibold mb-1 flex items-center gap-2">
+        {c.id ? "Кампания" : "Новая кампания"}
+        {/* Статусом управляет система: создаётся scheduled, active выставляет
+            успешная раздача на экраны (spec_6 §4.2/§8). */}
+        {c.id && <StatusChip status={c.status} />}
+      </h3>
+
+      {/* Шаг 1: партнёр — открывает доступ к его роликам (spec_6 §9.2). */}
+      <Field label="1. Партнёр">
+        <select className="input" value={c.partnerId} onChange={(e) => pickPartner(e.target.value)}>
+          <option value="">— выберите партнёра —</option>
+          {partners.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      {/* Шаг 2: креатив из библиотеки выбранного партнёра. */}
+      <div className="border-t border-white/10 pt-2">
+        <div className="label">2. Креатив{c.partnerId ? "" : " — сначала выберите партнёра"}</div>
+        <select className="input" value={c.creative!.assetId} disabled={!c.partnerId} onChange={(e) => pickAsset(e.target.value)}>
+          <option value="">{c.partnerId ? (assets.length ? "— ролик —" : "у партнёра нет роликов") : "— ролик —"}</option>
+          {assets.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name} ({a.kind}, {a.durSec}с)
+            </option>
+          ))}
+        </select>
+        {c.partnerId && assets.length === 0 && (
+          <p className="text-[11px] text-amber-400/80 mt-1">Загрузите ролики на вкладке «Партнёры».</p>
+        )}
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <select className="input" value={c.creative!.kind} onChange={(e) => setCreative({ kind: e.target.value as CreativeKind })}>
+            <option value="standard">без альфы</option>
+            <option value="alpha_overlay">альфа-оверлей</option>
+            <option value="alpha_fullscreen">альфа на весь экран</option>
+          </select>
+          <input
+            className="input tabular-nums"
+            type="number"
+            min={0}
+            title="Секунд показа; 0 = как у ролика"
+            value={c.creative!.durSec}
+            onChange={(e) => setCreative({ durSec: Number(e.target.value) || 0 })}
+          />
+        </div>
+        {c.creative!.kind !== "standard" && (
+          <select
+            className="input mt-2"
+            value={c.creative!.overlayAssetId}
+            disabled={!c.partnerId}
+            onChange={(e) => setCreative({ overlayAssetId: e.target.value })}
+          >
+            <option value="">— альфа-оверлей —</option>
+            {assets.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} ({a.kind})
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {/* Шаг 3: название, контракт, статус. */}
+      <div className="border-t border-white/10 pt-2 space-y-2">
+        <div className="label">3. Параметры</div>
+        <Field label="Название">
+          <input className="input" value={c.name} placeholder="Pepsi лето" onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+        <Field label="Контракт №">
+          <input className="input" value={c.contractSlotId} placeholder="K-100" onChange={(e) => set({ contractSlotId: e.target.value })} />
+        </Field>
+      </div>
+
+      {/* Шаг 4: целевые экраны — поиск сокращает список динамически. */}
+      <div className="border-t border-white/10 pt-2">
+        <div className="label">4. Целевые экраны ({screens.length})</div>
+        <input className="input mb-1" placeholder="Поиск экрана…" value={screenQuery} onChange={(e) => setScreenQuery(e.target.value)} />
+        <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+          {visiblePlayers.map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={screens.includes(p.id)} onChange={() => toggleScreen(p.id)} />
+              <span className="flex-1 truncate">{p.name}</span>
+              <span className="text-white/30 text-xs">{p.id}</span>
+            </label>
+          ))}
+          {visiblePlayers.length === 0 && (
+            <div className="text-xs text-white/30">{players.length === 0 ? "Нет экранов в реестре." : "Ничего не найдено."}</div>
+          )}
+        </div>
+      </div>
+
+      {/* Шаг 5: даты + режим слотов; занятость и посуточный выбор — в блоке ниже. */}
+      <div className="border-t border-white/10 pt-2 space-y-2">
+        <div className="label">5. Даты и слоты</div>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="С">
+            <input className="input" type="date" value={c.startDate} onChange={(e) => setStart(e.target.value)} />
+          </Field>
+          <Field label="По">
+            <input className="input" type="date" min={c.startDate} value={c.endDate} onChange={(e) => setEnd(e.target.value)} />
+          </Field>
+        </div>
+        <div className="flex items-center gap-1 text-xs">
+          <span className="text-white/40 mr-1">Слоты:</span>
+          <button
+            className={`px-2 py-1 rounded ${mode === "auto" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`}
+            onClick={() => switchMode("auto")}
+          >
+            автоматически
+          </button>
+          <button
+            className={`px-2 py-1 rounded ${mode === "manual" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`}
+            onClick={() => switchMode("manual")}
+          >
+            вручную
+          </button>
+        </div>
+        {screens.length > 0 && (
+          <p className="text-[11px] text-white/30">Занятость и посуточный выбор позиций — в блоке «Планирование слотов» ниже.</p>
+        )}
+      </div>
+
+      {manualIncomplete && (
+        <div className="text-xs text-amber-400/90">Ручной режим: каждому дню каждого экрана нужна позиция — заполните календарь ниже.</div>
+      )}
+      {conflicts && <div className="text-xs text-rose-300">Есть конфликты слотов — переставьте позиции в календаре ниже, смените даты или снимите спорные экраны.</div>}
+      {err && <div className="text-xs text-rose-400 break-words">{err}</div>}
+      <div className="flex gap-2 pt-1">
+        <button className="btn-sky" disabled={!canSave || saving} onClick={save}>
+          {saving ? "…" : "Сохранить"}
+        </button>
+        <button className="btn-ghost" onClick={onCancel}>
+          Отмена
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+const STATUS_CHIP: Record<string, string> = {
+  scheduled: "bg-blue-500/20 text-blue-300",
+  active:    "bg-green-500/20 text-green-300",
+  completed: "bg-white/10 text-white/40",
+  canceled:  "bg-red-500/20 text-red-300",
+};
+const STATUS_LABEL: Record<string, string> = {
+  scheduled: "запланирована",
+  active:    "активна",
+  completed: "завершена",
+  canceled:  "отменена",
+};
+function StatusChip({ status }: { status: string }) {
+  return (
+    <span className={`px-2 py-0.5 rounded text-[11px] font-normal ${STATUS_CHIP[status] ?? "bg-white/10 text-white/60"}`}>
+      {STATUS_LABEL[status] ?? status}
+    </span>
+  );
+}
+
+function MultiSelect({
+  label,
+  options,
+  selected,
+  onChange,
+}: {
+  label: string;
+  options: { value: string; label: string }[];
+  selected: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const h = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, []);
+
+  const toggle = (v: string) =>
+    onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v]);
+
+  const active = selected.length > 0;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        className={`input flex items-center gap-1.5 min-w-[120px] justify-between text-left ${active ? "border-sky-500/50" : ""}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className={active ? "text-white" : "text-white/50"}>
+          {active ? `${label} (${selected.length})` : label}
+        </span>
+        <span className="text-white/30 ml-2">▾</span>
+      </button>
+      {open && (
+        <div className="absolute z-20 top-full mt-1 left-0 min-w-full bg-[#1c1c2e] border border-white/10 rounded shadow-xl py-1">
+          {options.map((o) => (
+            <label
+              key={o.value}
+              className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer hover:bg-white/5 select-none"
+            >
+              <input
+                type="checkbox"
+                className="accent-sky-500"
+                checked={selected.includes(o.value)}
+                onChange={() => toggle(o.value)}
+              />
+              {o.label}
+            </label>
+          ))}
+          {active && (
+            <button
+              className="w-full text-left px-3 py-1.5 text-xs text-white/40 hover:text-white/60 border-t border-white/5 mt-1"
+              onClick={() => { onChange([]); setOpen(false); }}
+            >
+              Сбросить
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CREATIVE_KIND: Record<string, string> = {
+  standard: "без альфы",
+  alpha_overlay: "альфа-оверлей",
+  alpha_fullscreen: "альфа на весь экран",
+};
+
+function CampaignDetail({
+  campaign,
+  players,
+  onClose,
+  onEdit,
+}: {
+  campaign: Campaign;
+  players: Player[];
+  onClose: () => void;
+  onEdit: () => void;
+}) {
+  const playerMap = useMemo(
+    () => Object.fromEntries(players.map((p) => [p.id, p.name])),
+    [players],
+  );
+  const screens = useMemo(
+    () => [...new Set(campaign.targets.map((t) => t.playerId))],
+    [campaign],
+  );
+
+  const [mainAsset, setMainAsset] = useState<Asset | null>(null);
+  const [overlayAsset, setOverlayAsset] = useState<Asset | null>(null);
+
+  useEffect(() => {
+    if (!campaign.partnerId) return;
+    api.partnerAssets(campaign.partnerId).then((assets) => {
+      setMainAsset(assets.find((a) => a.id === campaign.creative?.assetId) ?? null);
+      setOverlayAsset(assets.find((a) => a.id === campaign.creative?.overlayAssetId) ?? null);
+    }).catch(() => {});
+  }, [campaign.partnerId, campaign.creative?.assetId, campaign.creative?.overlayAssetId]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="bg-[#111118] border border-white/10 rounded-lg w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-5 mx-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Шапка */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-semibold text-base">{campaign.name}</h2>
+            <div className="text-xs text-white/30 mt-0.5 font-mono">{campaign.id}</div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {campaign.status !== "completed" && campaign.status !== "canceled" && (
+              <button className="btn-ghost text-xs" onClick={onEdit}>
+                Изменить
+              </button>
+            )}
+            <button className="text-white/40 hover:text-white leading-none text-lg" onClick={onClose}>
+              ✕
+            </button>
+          </div>
+        </div>
+
+        {/* Основные поля */}
+        <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+          <div>
+            <div className="text-xs text-white/40 mb-1">Партнёр</div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: partnerColor(campaign.partnerId) }} />
+              {campaign.partnerName || campaign.partnerId || "—"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-white/40 mb-1">Статус</div>
+            <StatusChip status={campaign.status} />
+          </div>
+          <div>
+            <div className="text-xs text-white/40 mb-1">Период</div>
+            <div>{campaign.startDate} → {campaign.endDate}</div>
+          </div>
+          <div>
+            <div className="text-xs text-white/40 mb-1">Контракт</div>
+            <div>{campaign.contractSlotId || "—"}</div>
+          </div>
+        </div>
+
+        {/* Превью основного ролика */}
+        <div className="border-t border-white/10 pt-4 space-y-3">
+          <div className="text-xs text-white/40">
+            Креатив · {CREATIVE_KIND[campaign.creative?.kind ?? ""] ?? campaign.creative?.kind ?? "—"}
+          </div>
+
+          {mainAsset ? (
+            <>
+              {mainAsset.kind === "video" ? (
+                <video
+                  key={mainAsset.id}
+                  src={mediaUrl(mainAsset.path)}
+                  className="w-full rounded bg-black max-h-64 object-contain"
+                  controls
+                  autoPlay
+                  muted
+                  loop
+                />
+              ) : (
+                <img
+                  src={mediaUrl(mainAsset.path)}
+                  alt={mainAsset.name}
+                  className="w-full rounded bg-black max-h-64 object-contain"
+                />
+              )}
+              <AssetMeta asset={mainAsset} durOverride={campaign.creative?.durSec} />
+            </>
+          ) : (
+            <div className="h-24 rounded bg-white/5 flex items-center justify-center text-xs text-white/30">
+              {campaign.creative?.assetId ? "Загрузка…" : "Файл не выбран"}
+            </div>
+          )}
+
+          {/* Оверлей — показываем только если выбран */}
+          {(campaign.creative?.overlayAssetId) && (
+            <div className="space-y-2">
+              <div className="text-xs text-white/40">Альфа-оверлей</div>
+              {overlayAsset ? (
+                <>
+                  {overlayAsset.kind === "video" ? (
+                    <video
+                      key={overlayAsset.id}
+                      src={mediaUrl(overlayAsset.path)}
+                      className="w-full rounded bg-black max-h-40 object-contain"
+                      controls
+                      muted
+                      loop
+                    />
+                  ) : (
+                    <img
+                      src={mediaUrl(overlayAsset.path)}
+                      alt={overlayAsset.name}
+                      className="w-full rounded bg-black max-h-40 object-contain"
+                    />
+                  )}
+                  <AssetMeta asset={overlayAsset} />
+                </>
+              ) : (
+                <div className="h-16 rounded bg-white/5 flex items-center justify-center text-xs text-white/30">
+                  Загрузка…
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Экраны */}
+        <div className="border-t border-white/10 pt-4">
+          <div className="text-xs text-white/40 mb-3">Экраны ({screens.length})</div>
+          <div className="space-y-1">
+            {screens.map((pid) => {
+              const slotCount = campaign.targets.filter((t) => t.playerId === pid).length;
+              return (
+                <div key={pid} className="flex items-center gap-2 bg-white/5 rounded px-2.5 py-1.5 text-sm">
+                  <span className="flex-1 truncate">{playerMap[pid] ?? pid}</span>
+                  <span className="text-white/30 text-xs shrink-0">{slotCount} бр.</span>
+                </div>
+              );
+            })}
+            {screens.length === 0 && (
+              <div className="text-xs text-white/30">Экраны не назначены.</div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssetMeta({ asset, durOverride }: { asset: Asset; durOverride?: number }) {
+  const dur = durOverride || asset.durSec;
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-white/50">
+      <div className="col-span-2 truncate font-medium text-white/70" title={asset.name}>
+        {asset.name}
+      </div>
+      <dt className="text-white/30">Тип</dt>
+      <dd>{asset.kind}</dd>
+      {dur > 0 && (
+        <>
+          <dt className="text-white/30">Длительность</dt>
+          <dd>{dur} с</dd>
+        </>
+      )}
+      {asset.width > 0 && (
+        <>
+          <dt className="text-white/30">Разрешение</dt>
+          <dd>{asset.width}×{asset.height}</dd>
+        </>
+      )}
+      <dt className="text-white/30">Размер</dt>
+      <dd>{(asset.size / 1024 / 1024).toFixed(1)} МБ</dd>
+    </dl>
+  );
+}
+
+// SlotPlanner — большой блок планирования (spec_6 §9.2): сверху сводная
+// матрица «экран × позиция» на весь период, ниже — посуточный календарь
+// (строки — дни с разбивкой по неделям, колонки — позиции #1..#14).
+function SlotPlanner({
+  players,
+  days,
+  longPeriod,
+  occByPlayer,
+  picks,
+  mode,
+  planByPlayer,
+  onPickDay,
+  onPickAll,
+}: {
+  players: Player[];
+  days: string[];
+  longPeriod: boolean;
+  occByPlayer: Record<string, PlayerOccupancy>;
+  picks: Record<string, number>;
+  mode: "auto" | "manual";
+  planByPlayer: Record<string, ValidateReport["players"][number]>;
+  onPickDay: (playerId: string, date: string, pos: number) => void;
+  onPickAll: (playerId: string, pos: number) => void;
+}) {
+  return (
+    <section className="rounded border border-white/10 p-4 space-y-5">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold text-white/70">Планирование слотов</h2>
+        <span className="text-[11px] text-white/30">
+          клик по дню — позиция на этот день · клик в сводной строке — на весь период
+        </span>
+        {longPeriod && <span className="text-[11px] text-amber-400/80">период длинный — календарь показывает первые {MAX_CAL_DAYS} дней</span>}
+      </div>
+
+      {players.map((p) => {
+        const o = occByPlayer[p.id];
+        const adSlots = o?.adSlots || p.adSlots || 14;
+        // Занятость: date → pos → бронь; и по позициям — в сколько дней занята.
+        const byDay = new Map<string, Map<number, SlotBooking>>();
+        const busyDays = new Map<number, number>();
+        for (const b of o?.occupied ?? []) {
+          if (!byDay.has(b.date)) byDay.set(b.date, new Map());
+          byDay.get(b.date)!.set(b.slotPos, b);
+          busyDays.set(b.slotPos, (busyDays.get(b.slotPos) ?? 0) + 1);
+        }
+        const plan = planByPlayer[p.id];
+        const autoByDay = new Map<string, number>();
+        if (mode === "auto") for (const a of plan?.assigned ?? []) autoByDay.set(a.date, a.slotPos);
+
+        return (
+          <div key={p.id} className="space-y-2">
+            {/* Сводная строка: экран × позиции на весь период («в общем понимании»). */}
+            <div className="flex items-center gap-3">
+              <span className="text-sm font-medium w-48 truncate" title={p.name}>
+                {p.name}
+              </span>
+              <div className="flex gap-0.5">
+                {Array.from({ length: adSlots }, (_, i) => {
+                  const pos = i + 1;
+                  const busy = busyDays.get(pos) ?? 0;
+                  const chosenDays = days.filter((d) => picks[pickKey(p.id, d)] === pos).length;
+                  const conflictDays = days.filter(
+                    (d) => picks[pickKey(p.id, d)] === pos && byDay.get(d)?.has(pos),
+                  ).length;
+                  let cls = "bg-white/5 hover:bg-sky-500/40 text-white/40";
+                  let title = `#${pos}: свободен весь период`;
+                  if (conflictDays > 0) {
+                    cls = "bg-rose-500 text-white ring-1 ring-rose-300";
+                    title = `#${pos}: выбран, но занят в ${conflictDays} дн. — переставьте в календаре`;
+                  } else if (chosenDays === days.length && days.length > 0) {
+                    cls = "bg-emerald-500 text-white";
+                    title = `#${pos}: выбран на все дни`;
+                  } else if (chosenDays > 0) {
+                    cls = "bg-emerald-500/50 text-white";
+                    title = `#${pos}: выбран на ${chosenDays} из ${days.length} дн.`;
+                  } else if (busy === days.length && days.length > 0) {
+                    cls = "bg-rose-400/40 text-rose-200/80";
+                    title = `#${pos}: занят весь период`;
+                  } else if (busy > 0) {
+                    cls = "bg-rose-400/20 text-rose-200/60";
+                    title = `#${pos}: занят в ${busy} из ${days.length} дн.`;
+                  } else if (mode === "auto" && [...autoByDay.values()].includes(pos)) {
+                    cls = "bg-sky-500/60 text-white";
+                    title = `#${pos}: авто-назначение`;
+                  }
+                  return (
+                    <button
+                      key={pos}
+                      className={`w-6 h-6 rounded-sm text-[10px] tabular-nums leading-none ${cls}`}
+                      title={title}
+                      onClick={() => onPickAll(p.id, pos)}
+                    >
+                      {pos}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className={`text-xs ${(plan?.free ?? adSlots) > 0 ? "text-white/40" : "text-rose-300"}`}>
+                мин. свободно {plan?.free ?? "…"}
+              </span>
+              {plan && <PlanBadge plan={plan} />}
+            </div>
+
+            {/* Посуточный календарь: строки — дни (недели разделены), колонки — позиции. */}
+            <div className="max-h-72 overflow-y-auto rounded border border-white/5 w-fit">
+              {days.map((d) => {
+                const dayOcc = byDay.get(d);
+                const chosen = picks[pickKey(p.id, d)];
+                const autoPos = autoByDay.get(d);
+                const uncovered = mode === "manual" && !chosen;
+                return (
+                  <div
+                    key={d}
+                    className={`flex items-center gap-2 px-2 py-0.5 ${weekday(d) === "пн" ? "border-t-2 border-white/15" : "border-t border-white/5"} first:border-t-0`}
+                  >
+                    <span className={`text-[11px] w-14 tabular-nums ${uncovered ? "text-amber-400" : "text-white/40"}`} title={uncovered ? "нет позиции на этот день" : ""}>
+                      {weekday(d)} {fmtDay(d)}
+                    </span>
+                    <div className="flex gap-0.5">
+                      {Array.from({ length: adSlots }, (_, i) => {
+                        const pos = i + 1;
+                        const b = dayOcc?.get(pos);
+                        const isChosen = chosen === pos;
+                        let cls = "bg-white/5 hover:bg-sky-500/40 text-white/30";
+                        let title = `#${pos} свободен ${fmtDay(d)}`;
+                        if (b && isChosen) {
+                          cls = "bg-rose-500 text-white ring-1 ring-rose-300";
+                          title = `#${pos} выбран, но занят: ${b.partnerName || b.partnerId} — переставьте`;
+                        } else if (b) {
+                          cls = "bg-rose-400/30 text-rose-200/60 cursor-not-allowed";
+                          title = `#${pos} занят: ${b.partnerName || b.partnerId}`;
+                        } else if (isChosen) {
+                          cls = "bg-emerald-500 text-white";
+                          title = `#${pos} выбран на ${fmtDay(d)}`;
+                        } else if (mode === "auto" && autoPos === pos) {
+                          cls = "bg-sky-500/60 text-white";
+                          title = `#${pos} — авто на ${fmtDay(d)} (клик = вручную)`;
+                        }
+                        return (
+                          <button
+                            key={pos}
+                            className={`w-5 h-5 rounded-sm text-[9px] tabular-nums leading-none ${cls}`}
+                            title={title}
+                            disabled={!!b && !isChosen}
+                            onClick={() => onPickDay(p.id, d, pos)}
+                          >
+                            {pos}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function PlanBadge({ plan }: { plan: ValidateReport["players"][number] }) {
+  if (plan.ok) {
+    const uniq = [...new Set(plan.assigned.map((a) => a.slotPos))].sort((a, b) => a - b);
+    const label = uniq.length === 1 ? `→ #${uniq[0]}` : `→ по дням (#${uniq.join(", #")})`;
+    return <span className="px-1.5 py-0.5 rounded text-[11px] bg-emerald-500/20 text-emerald-300">{label}</span>;
+  }
+  const c = plan.conflicts[0];
+  let why = "нет места";
+  if (c) {
+    const day = c.date ? fmtDay(c.date) : "";
+    if (c.reason === "out of range") why = `#${c.slotPos} вне диапазона`;
+    else if (c.reason === "no free slot") why = `${day}: нет свободных слотов`;
+    else if (c.reason === "no slot chosen") why = `${day}: не выбран слот`;
+    else why = `${day}: #${c.slotPos} занят ${c.partnerName || c.partnerId || ""}`;
+  }
+  const extra = plan.conflicts.length > 1 ? ` (+${plan.conflicts.length - 1})` : "";
+  return (
+    <span className="px-1.5 py-0.5 rounded text-[11px] bg-rose-500/20 text-rose-300" title={why}>
+      ✕ {why}
+      {extra}
+    </span>
+  );
+}
+
+// Сетка занятости по одной дате (обзор всей вкладки): посуточные брони.
+function OccupancyGrid({ players, campaigns }: { players: Player[]; campaigns: Campaign[] }) {
+  const [date, setDate] = useState(today());
+  const maxSlots = Math.min(14, Math.max(14, ...players.map((p) => p.adSlots || 14)));
+  const occ = useMemo(() => {
+    const m: Record<string, Record<number, Campaign>> = {};
+    for (const c of campaigns) {
+      if (c.status !== "scheduled" && c.status !== "active") continue;
+      for (const t of c.targets) {
+        if (t.date !== date) continue;
+        (m[t.playerId] ??= {})[t.slotPos] = c;
+      }
+    }
+    return m;
+  }, [campaigns, date]);
+
+  return (
+    <section>
+      <div className="flex items-center gap-3 mb-3">
+        <h2 className="text-sm font-semibold text-white/70">Занятость слотов</h2>
+        <input className="input w-40" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      <div className="overflow-x-auto rounded border border-white/10">
+        <table className="text-xs border-collapse">
+          <thead>
+            <tr className="text-white/40">
+              <th className="px-2 py-1 text-left sticky left-0 bg-[#0b0d10]">Экран</th>
+              {Array.from({ length: maxSlots }, (_, i) => (
+                <th key={i} className="px-1 py-1 w-7 text-center">
+                  {i + 1}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {players.map((p) => (
+              <tr key={p.id} className="border-t border-white/5">
+                <td className="px-2 py-1 whitespace-nowrap sticky left-0 bg-[#0b0d10]">{p.name}</td>
+                {Array.from({ length: maxSlots }, (_, i) => {
+                  const c = occ[p.id]?.[i + 1];
+                  return (
+                    <td
+                      key={i}
+                      title={c ? `${c.partnerName || c.partnerId}: ${c.name}` : ""}
+                      className="w-7 h-6 text-center border-l border-white/5"
+                      style={c ? { background: partnerColor(c.partnerId) } : undefined}
+                    />
+                  );
+                })}
+              </tr>
+            ))}
+            {players.length === 0 && (
+              <tr>
+                <td className="px-2 py-4 text-white/30">Нет экранов.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>zone: info</title>
+    <style>
+      html,body{margin:0;height:100%;background:#16181d;color:#e7e7e7;overflow:hidden;
+        font-family:system-ui,sans-serif}
+      .wrap{height:100%;display:flex;align-items:center;gap:32px;padding:0 32px;box-sizing:border-box}
+      #time{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:1px}
+      #date{font-size:24px;opacity:.7;text-transform:capitalize}
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div id="time">--:--:--</div>
+      <div id="date">—</div>
+    </div>
+    <script type="module" src="/src/zones/info.ts"></script>
+  </body>
+</html>

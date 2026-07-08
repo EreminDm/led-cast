@@ -1,0 +1,31 @@
+[Unit]
+Description=ledcast backend (API + WS + статика)
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ledcast
+Group=ledcast
+# ffmpeg/ffprobe должны быть в PATH (см. deploy/README).
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Удалённое управление: токен на мутации (spec_2) — раскомментировать для прода:
+#   Environment=LEDCAST_API_TOKEN=change-me
+# Удалённая загрузка медиа pull из LAN (spec_3): добавить --transfer-allow-private,
+# иначе источник с приватным IP блокируется SSRF-защитой (400 BAD_SOURCE).
+ExecStart=/opt/ledcast/ledcast \
+  --addr :8080 \
+  --db /var/lib/ledcast/ledcast.db \
+  --media /var/lib/ledcast/media \
+  --night-reload 04:00
+#  --transfer-allow-private      # включить, если медиа тянется pull-ом из локальной сети
+Restart=always
+RestartSec=2
+# хардненинг
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/ledcast
+StateDirectory=ledcast
+
+[Install]
+WantedBy=multi-user.target

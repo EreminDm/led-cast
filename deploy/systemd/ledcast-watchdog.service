@@ -1,0 +1,16 @@
+[Unit]
+Description=ledcast watchdog (перезапуск kiosk при пропадании heartbeat)
+After=ledcast-backend.service
+Wants=ledcast-backend.service
+
+[Service]
+Type=simple
+# Должен иметь право systemctl restart ledcast-kiosk (root или polkit-правило).
+ExecStart=/opt/ledcast/deploy/watchdog.sh
+Environment=THRESHOLD=30
+Environment=UNIT=ledcast-kiosk.service
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

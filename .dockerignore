@@ -1,0 +1,30 @@
+# Контекст сборки образа плеера (deploy/docker/Dockerfile). Образу нужны только
+# backend/ renderer/ admin/ + deploy/docker/entrypoint.sh — остальное вон, чтобы
+# не гонять лишнее в daemon и не тянуть stale-артефакты.
+
+.git
+.gitignore
+**/node_modules
+
+# Hub — отдельный сервис, в образ плеера не входит (крупный node_modules).
+hub/
+
+# Собранные бинари и локальные вьюхи.
+bin/
+renderer/dist/
+admin/dist/
+
+# Локальные данные/логи (в образ не нужны; embed backend/internal/static/* оставляем).
+**/*.db
+**/*.db-shm
+**/*.db-wal
+media/
+**/*.log
+.DS_Store
+
+# Документация/спеки/скрипты — на сборку образа не влияют.
+specs/
+docs/
+scripts/
+deploy/windows/
+deploy/systemd/

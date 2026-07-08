@@ -1,0 +1,846 @@
+openapi: 3.0.3
+info:
+  title: ledcast — Remote Playlist API
+  version: "1.0.0"
+  description: |
+    Удалённое управление плейлистами LED-плеера по HTTP.
+    Реализует `specs/spec_2_remote_playlists.md`.
+
+    **Аутентификация.** Включается, когда у backend задан токен (`--api-token` или
+    `LEDCAST_API_TOKEN`). Тогда мутирующие методы (POST/PUT/PATCH/DELETE) требуют
+    заголовок `Authorization: Bearer <token>`; GET-чтения открыты. Если токен не
+    задан — API работает открыто (режим разработки). Нажмите **Authorize** и
+    введите токен, чтобы пробовать защищённые методы из браузера.
+servers:
+  - url: /
+    description: Текущий сервер
+
+tags:
+  - name: playlists
+    description: CRUD плейлистов + проверка наличия медиа
+  - name: assets
+    description: Каталог медиатеки (для подбора assetId)
+  - name: zones
+    description: Привязка плейлиста к зоне (детально — spec_4)
+  - name: transfers
+    description: Торрент-подобная удалённая загрузка медиа (spec_3)
+  - name: partners
+    description: Партнёры/рекламодатели (spec_5)
+  - name: analytics
+    description: Аналитика / proof-of-play — события, скриншоты, share of voice (spec_5)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен из `--api-token` / `LEDCAST_API_TOKEN`. Нужен для мутаций.
+  schemas:
+    PlaylistItem:
+      type: object
+      required: [assetId]
+      properties:
+        assetId:
+          type: string
+          description: Основной медиаассет (см. GET /api/assets)
+          example: asset-c1
+        durSec:
+          type: integer
+          default: 0
+          description: Длительность показа, сек. 0 для видео = его собственная длина
+          example: 5
+        fit:
+          type: string
+          enum: [cover, contain]
+          default: cover
+        overlay:
+          type: string
+          default: ""
+          description: Альфа-оверлей, играющий одновременно с основным контентом. "" = нет
+          example: asset-overlay
+        overlayTarget:
+          type: string
+          enum: [ad_overlay, fullscreen]
+          default: ad_overlay
+          description: Куда показывать оверлей — над зоной рекламы или на весь экран
+    Playlist:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          example: promo
+        loop:
+          type: boolean
+          default: true
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/PlaylistItem" }
+        ready:
+          type: boolean
+          readOnly: true
+          description: Вычисляется сервером — все ли ассеты есть в медиатеке
+        missingAssets:
+          type: array
+          readOnly: true
+          description: Вычисляется сервером — недостающие ассеты
+          items: { type: string }
+    ValidateResult:
+      type: object
+      properties:
+        id: { type: string, example: promo }
+        ready: { type: boolean, example: false }
+        missingAssets:
+          type: array
+          items: { type: string }
+          example: ["ghost-999"]
+    ZoneView:
+      type: object
+      description: Зона текущей композиции с привязкой и готовностью (spec_4 §3.1)
+      properties:
+        zoneId: { type: string, example: zone-ad }
+        kind: { type: string, enum: [info, social, ad] }
+        playlistId: { type: string, description: "" если зона не активна }
+        active: { type: boolean }
+        ready: { type: boolean, description: Все ли медиа привязанного плейлиста на месте }
+        missingAssets:
+          type: array
+          items: { type: string }
+    Asset:
+      type: object
+      properties:
+        id: { type: string, example: asset-c1 }
+        kind:
+          type: string
+          enum: [video, image, alpha_video, widget]
+        path: { type: string }
+        thumb: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        durationS: { type: number, format: float }
+        widgetUrl: { type: string }
+        createdAt: { type: string, format: date-time }
+    Transfer:
+      type: object
+      description: Удалённая передача медиа (spec_3) + вычисляемый прогресс
+      properties:
+        transferId: { type: string, example: tr_a1b2c3 }
+        name: { type: string, example: promo.mp4 }
+        size: { type: integer, format: int64, example: 26664605 }
+        sha256: { type: string, description: Хеш всего файла (64 hex) }
+        chunkSize: { type: integer, example: 8388608 }
+        mode: { type: string, enum: [pull, push] }
+        sourceUrl: { type: string, description: Только для pull }
+        kind: { type: string, enum: [video, image, alpha_video, widget] }
+        received: { type: integer, format: int64 }
+        status:
+          type: string
+          enum: [announced, downloading, verifying, ingesting, ready, failed, canceled]
+        reason:
+          type: string
+          description: "При failed: hash_mismatch | source_error | ingest_error | disk_full"
+        assetId: { type: string, description: Заполняется при status=ready }
+        percent: { type: number, format: float, example: 25.6 }
+        chunksDone: { type: integer, example: 16 }
+        chunksTotal: { type: integer, example: 63 }
+    AnnounceRequest:
+      type: object
+      required: [name, size, sha256]
+      properties:
+        name: { type: string, example: promo.mp4 }
+        size: { type: integer, format: int64, example: 26664605 }
+        sha256: { type: string, description: sha256 всего файла, 64 hex }
+        chunkSize:
+          type: integer
+          description: "Опц.; клампится в [1 MiB, 64 MiB], по умолчанию 8 MiB"
+          example: 8388608
+        kind: { type: string, enum: [video, image, alpha_video, widget] }
+        source:
+          type: object
+          description: >-
+            Присутствует → pull (мы тянем Range); отсутствует → push (нам шлют чанки).
+            ВАЖНО: pull с приватного/loopback IP (LAN) по умолчанию блокируется
+            (400 BAD_SOURCE) — для доверенной сети запускайте backend с
+            --transfer-allow-private.
+          properties:
+            url: { type: string, example: "http://remote:9000/files/promo.mp4" }
+            headers:
+              type: object
+              additionalProperties: { type: string }
+        chunks:
+          type: array
+          description: Опц. торрент-манифест для поэлементной сверки
+          items:
+            type: object
+            properties:
+              idx: { type: integer }
+              size: { type: integer }
+              sha256: { type: string }
+    Partner:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, example: pepsi }
+        name: { type: string, example: Pepsi }
+    PlayShot:
+      type: object
+      properties:
+        id: { type: string }
+        phase: { type: string, enum: [start, middle, end] }
+        capturedAt: { type: string, format: date-time }
+        path: { type: string, description: Относительный путь; полный — /media/<path> }
+        width: { type: integer }
+        height: { type: integer }
+    PlayEvent:
+      type: object
+      description: Один показ элемента плейлиста — proof-of-play + атрибуция (spec_5)
+      properties:
+        id: { type: string }
+        sequence: { type: integer, format: int64, description: Монотонный № в рамках плеера }
+        playerId: { type: string }
+        playerName: { type: string }
+        zoneId: { type: string }
+        playlistId: { type: string }
+        slotIndex: { type: integer }
+        assetId: { type: string }
+        assetName: { type: string }
+        overlayAssetId: { type: string }
+        overlayName: { type: string }
+        creativeId: { type: string }
+        partnerId: { type: string }
+        partnerName: { type: string }
+        contractSlotId: { type: string }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time, nullable: true }
+        durationS: { type: number }
+        ok: { type: boolean }
+        shots:
+          type: array
+          items: { $ref: "#/components/schemas/PlayShot" }
+    CountRow:
+      type: object
+      properties:
+        playlistId: { type: string }
+        slotIndex: { type: integer }
+        assetId: { type: string }
+        assetName: { type: string }
+        count: { type: integer }
+    ScreenTimeRow:
+      type: object
+      properties:
+        partnerId: { type: string }
+        partnerName: { type: string }
+        plays: { type: integer }
+        screenTimeS: { type: number, description: Сумма фактических длительностей }
+        sharePct: { type: number, description: Доля экранного времени (share of voice) }
+    Error:
+      type: object
+      properties:
+        error: { type: string, description: Человекочитаемое описание }
+        code:
+          type: string
+          description: Машинно-читаемый код
+          enum: [MISSING_ASSETS, PLAYLIST_IN_USE, NOT_FOUND, BAD_REQUEST, UNAUTHORIZED,
+            TOO_LARGE, TOO_MANY_TRANSFERS, DISK_FULL, BAD_SOURCE, BAD_CHUNK,
+            CHUNK_HASH_MISMATCH, WRONG_MODE, WRONG_STATE]
+        missingAssets:
+          type: array
+          items: { type: string }
+          description: Для code=MISSING_ASSETS
+        zones:
+          type: array
+          items: { type: string }
+          description: Для code=PLAYLIST_IN_USE
+      example:
+        error: playlist references assets missing from media library
+        code: MISSING_ASSETS
+        missingAssets: ["ghost-123"]
+  responses:
+    Unauthorized:
+      description: Нет/неверный токен
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "missing or invalid api token", code: UNAUTHORIZED }
+    NotFound:
+      description: Не найдено
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "playlist not found", code: NOT_FOUND }
+
+paths:
+  /api/playlists:
+    get:
+      tags: [playlists]
+      summary: Список плейлистов
+      description: Возвращает все плейлисты, у каждого проставлены ready/missingAssets.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Playlist" }
+    post:
+      tags: [playlists]
+      summary: Создать / перезаписать плейлист (id в теле)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: allowMissing
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: true — сохранить как черновик, даже если медиа ещё не загружено
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Playlist" }
+            example:
+              id: promo
+              loop: true
+              items:
+                - { assetId: asset-c1, durSec: 5, fit: cover, overlay: asset-overlay, overlayTarget: ad_overlay }
+      responses:
+        "200":
+          description: Сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playlist" }
+        "400":
+          description: Кривой JSON или пустой id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Ссылается на отсутствующие медиа (без allowMissing)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/playlists/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [playlists]
+      summary: Получить один плейлист
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playlist" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [playlists]
+      summary: Создать / перезаписать плейлист (id в пути)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: allowMissing
+          in: query
+          required: false
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Playlist" }
+            example:
+              loop: false
+              items:
+                - { assetId: asset-c2, durSec: 8, fit: contain }
+      responses:
+        "200":
+          description: Сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playlist" }
+        "422":
+          description: Ссылается на отсутствующие медиа
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [playlists]
+      summary: Удалить плейлист
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Удалён }
+        "409":
+          description: Плейлист привязан к зоне — сначала деактивируйте (spec_4)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "playlist is bound to active zone(s)", code: PLAYLIST_IN_USE, zones: ["zone-ad"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/playlists/{id}/validate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [playlists]
+      summary: Проверить готовность (наличие медиа) без изменений
+      description: Удобно для поллинга перед активацией — дождаться ready=true.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidateResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/assets:
+    get:
+      tags: [assets]
+      summary: Каталог медиатеки
+      description: Список ассетов — чтобы знать корректные assetId/overlay для items.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Asset" }
+
+  /api/zones:
+    get:
+      tags: [zones]
+      summary: Список зон текущей композиции (привязка + готовность)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ZoneView" }
+
+  /api/zones/{id}/activate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: id зоны (напр. zone-ad, zone-info, zone-social)
+    post:
+      tags: [zones]
+      summary: Активировать плейлист на зоне (с гейтом по медиа)
+      description: |
+        Привязывает плейлист к зоне и рассылает обновление рендереру на лету.
+        **Гейт:** активация только если все медиа плейлиста есть в медиатеке,
+        иначе `409 MISSING_ASSETS` и зона не меняется.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playlistId]
+              properties:
+                playlistId: { type: string, example: pl-ad }
+      responses:
+        "200":
+          description: Активировано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  zoneId: { type: string }
+                  playlistId: { type: string }
+                  active: { type: boolean }
+        "404":
+          description: Зона или плейлист не найдены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Плейлист ссылается на отсутствующие медиа (MISSING_ASSETS)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "playlist references assets missing from media library", code: MISSING_ASSETS, missingAssets: ["asset-x"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/zones/{id}/deactivate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [zones]
+      summary: Снять плейлист с зоны (зона гаснет)
+      description: Деактивирует зону — renderer плавно фейдит её в чёрное. Идемпотентно.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Деактивировано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  zoneId: { type: string }
+                  active: { type: boolean, example: false }
+        "404":
+          description: Зона не найдена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/zones/{id}/playlist:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        description: id зоны (напр. zone-ad, zone-info, zone-social)
+    put:
+      tags: [zones]
+      summary: "Привязать плейлист к зоне (legacy; пустой playlistId = снять)"
+      description: |
+        Назначает зоне плейлист. Проходит **тот же гейт по медиа**, что и activate
+        (`409 MISSING_ASSETS` при недостающих медиа). Пустой `playlistId` снимает
+        плейлист (как deactivate). Рекомендуется новый `…/activate` / `…/deactivate`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                playlistId: { type: string, example: pl-ad }
+      responses:
+        "200":
+          description: Назначено / снято
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  zoneId: { type: string }
+                  playlistId: { type: string }
+        "404":
+          description: Зона или плейлист не найдены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Плейлист ссылается на отсутствующие медиа (MISSING_ASSETS)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/transfers:
+    get:
+      tags: [transfers]
+      summary: Список передач со статусами/прогрессом
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Transfer" }
+    post:
+      tags: [transfers]
+      summary: Анонс передачи (старт)
+      description: |
+        Удалённая машина анонсирует файл. Если задан `source.url` — режим **pull**
+        (плеер сам тянет Range-запросами). Иначе **push** — машина шлёт чанки на
+        `PUT /api/transfers/{id}/chunks/{idx}`. По завершении общий sha256
+        сверяется и файл проходит ingest → появляется в `/api/assets`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AnnounceRequest" }
+            examples:
+              push:
+                summary: Push (нам шлют чанки)
+                value: { name: promo.mp4, size: 26664605, sha256: "aa69...", chunkSize: 8388608, kind: video }
+              pull:
+                summary: Pull (мы тянем с источника)
+                value: { name: promo.mp4, size: 26664605, sha256: "aa69...", source: { url: "http://remote:9000/promo.mp4" } }
+      responses:
+        "201":
+          description: Передача создана
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400":
+          description: "Невалидный анонс (name/size/sha256/source)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: Размер превышает лимит (--max-transfer-bytes)
+        "429":
+          description: Лимит одновременных передач (--max-transfers)
+        "507":
+          description: Недостаточно места на диске (DISK_FULL)
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/transfers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [transfers]
+      summary: Статус/прогресс передачи
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [transfers]
+      summary: Отмена передачи + очистка staging
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Отменена и удалена }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/transfers/{id}/chunks/{idx}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: idx
+        in: path
+        required: true
+        schema: { type: integer }
+        description: Индекс чанка (0-based)
+    put:
+      tags: [transfers]
+      summary: Приём чанка (push-режим)
+      description: |
+        Тело — **сырые байты** чанка `idx`. Заголовок `X-Chunk-Sha256` опционален
+        (сверка чанка). Идемпотентно. Когда приняты все чанки — авто-переход в
+        verifying → ingesting → ready.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Chunk-Sha256
+          in: header
+          required: false
+          schema: { type: string }
+          description: Опц. sha256 этого чанка для немедленной сверки
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Чанк принят (возвращает прогресс)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400":
+          description: Неверный индекс/размер чанка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Передача не принимает чанки (pull-режим / не то состояние)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Хеш чанка не сошёлся (CHUNK_HASH_MISMATCH) — переслать
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/player:
+    get:
+      tags: [analytics]
+      summary: Идентичность плеера (id, name)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { id: { type: string }, name: { type: string } }
+
+  /api/partners:
+    get:
+      tags: [partners]
+      summary: Список партнёров
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Partner" } }
+    post:
+      tags: [partners]
+      summary: Создать / переименовать партнёра
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Partner" }
+      responses:
+        "200": { description: Сохранён, content: { application/json: { schema: { $ref: "#/components/schemas/Partner" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/partners/{id}:
+    delete:
+      tags: [partners]
+      summary: Удалить партнёра
+      security: [{ bearerAuth: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Удалён }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/analytics/config:
+    get:
+      tags: [analytics]
+      summary: Параметры скриншотов для renderer'а
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { shotWidth: { type: integer }, sampleEveryN: { type: integer } }
+  /api/analytics/play:
+    post:
+      tags: [analytics]
+      summary: Зарегистрировать показ (renderer; loopback — без токена)
+      description: |
+        Принимается от локального renderer'а с loopback без токена (spec_5 §7.1).
+        Backend резолвит плеер/имена/партнёра из плейлиста и присваивает sequence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                zoneId: { type: string }
+                playlistId: { type: string }
+                slotIndex: { type: integer }
+                assetId: { type: string }
+                overlayAssetId: { type: string }
+                startedAt: { type: string, format: date-time }
+                durationS: { type: number }
+      responses:
+        "201":
+          description: Событие создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { eventId: { type: string }, sequence: { type: integer, format: int64 } }
+  /api/analytics/play/{id}/shot:
+    post:
+      tags: [analytics]
+      summary: Загрузить скриншот фазы (multipart; loopback)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                phase: { type: string, enum: [start, middle, end] }
+                image: { type: string, format: binary }
+      responses:
+        "200": { description: Скриншот принят }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/analytics/play/{id}/end:
+    post:
+      tags: [analytics]
+      summary: Отметить конец показа (фактическая длительность; loopback)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { endedAt: { type: string, format: date-time }, durationS: { type: number } }
+      responses:
+        "204": { description: Отмечено }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/analytics/plays:
+    get:
+      tags: [analytics]
+      summary: История показов (фильтры + пагинация)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: name, in: query, schema: { type: string }, description: Подстрока имени ролика }
+        - { name: partner, in: query, schema: { type: string } }
+        - { name: player, in: query, schema: { type: string } }
+        - { name: playlist, in: query, schema: { type: string } }
+        - { name: zone, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PlayEvent" } }
+  /api/analytics/counts:
+    get:
+      tags: [analytics]
+      summary: Сколько раз проигран ролик / слот
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: name, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/CountRow" } }
+  /api/analytics/screentime:
+    get:
+      tags: [analytics]
+      summary: Экранное время и share of voice по партнёрам
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ScreenTimeRow" } }

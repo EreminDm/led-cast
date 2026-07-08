@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: #0b0d10;
+  color: #e7e7e7;
+}
+
+@layer components {
+  .btn-sky {
+    @apply px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs transition disabled:opacity-40;
+  }
+  .btn-ghost {
+    @apply px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white/80 text-xs transition disabled:opacity-40;
+  }
+  .btn-danger {
+    @apply px-2.5 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-xs transition;
+  }
+  .input {
+    @apply bg-white/10 rounded px-2 py-1 text-sm outline-none focus:bg-white/15 w-full;
+  }
+  .label {
+    @apply block text-[11px] uppercase tracking-wide text-white/40 mb-0.5;
+  }
+}

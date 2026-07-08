@@ -1,0 +1,46 @@
+# build outputs
+/bin/
+/dist/
+**/dist/assets/
+renderer/dist/
+admin/dist/
+hub/admin/dist/
+
+# embedded builds (генерятся scripts/build*.sh; коммитим только placeholder index.html)
+backend/internal/static/dist/assets/
+backend/internal/static/admin/assets/
+hub/backend/internal/static/admin/assets/
+
+# hub runtime
+/hub-media/
+hub/backend/hub-media/
+hub.db*
+
+# стрей-бинари от go build/run в модульных каталогах (реальный вывод — bin/)
+backend/ledcast
+backend/ledcast.exe
+hub/backend/ledcast-hub
+hub/backend/docgen
+hub/backend/ledcast-hub.exe
+
+# deps
+node_modules/
+
+# go
+*.test
+*.out
+
+# runtime data
+*.db
+*.db-*
+/media/
+backend/media/
+/data/
+
+# secrets (docker .env с pull-токеном)
+.env
+deploy/docker/.env
+
+# os / editor
+.DS_Store
+*.log

@@ -1,0 +1,192 @@
+// Доменные типы hub (spec_6). Зеркалят JSON бэкенда.
+
+export type PlayerStatus = "online" | "offline" | "unknown";
+
+// Режим раздачи (spec_7.2): push — hub ходит на плеер; pull — плеер за NAT сам
+// забирает план (GET /plan) и медиа, baseUrl необязателен.
+export type PlayerMode = "push" | "pull";
+
+export interface Player {
+  id: string;
+  name: string;
+  city: string;
+  mode?: PlayerMode; // пусто = push (обратная совместимость)
+  baseUrl: string;
+  apiToken?: string;
+  adZoneId: string;
+  adSlots: number;
+  status: PlayerStatus;
+  lastSeenAt?: string;
+  // Пусто у нового плеера — поле выставляет бэкенд; "" в JSON ломает time.Time.
+  createdAt?: string;
+}
+
+// Конфиг-бандл pull-плеера (spec_7.9 §4.1): GET /players/{id}/provision +
+// POST /players/{id}/rotate-token. Содержит секреты (pullToken, natsCreds).
+export interface ProvisionBundle {
+  playerId: string;
+  mode: PlayerMode;
+  hubUrl: string;
+  pullToken: string;
+  natsUrl: string;
+  subject: string;
+  natsCreds?: string;
+}
+
+// Зона плеера (его GET /api/zones, проксируется hub'ом) — для выбора adZoneId.
+export interface PlayerZone {
+  zoneId: string;
+  kind: string;
+  playlistId: string;
+  active: boolean;
+  ready: boolean;
+  missingAssets: string[];
+}
+
+export interface Partner {
+  id: string;
+  name: string;
+}
+
+// Настройки hub (spec_7.1 + spec_7.2): TZ парка, ручная коррекция часов,
+// публичный URL для абсолютных ссылок медиа и горизонт плана pull-раздачи.
+export interface HubSettings {
+  tz: string;
+  clockOffsetSec: number;
+  publicBaseUrl: string;
+  planHorizonDays: number;
+}
+
+// Ответ GET /api/time — время hub как источник истины для парка (spec_7.1).
+export interface HubTime {
+  now: string;
+  utc: string;
+  unixMs: number;
+  tz: string;
+  offsetSec: number;
+  date: string;
+}
+
+// Занятость позиций экрана на период (GET /api/occupancy) — матрица планнера.
+export interface SlotBooking {
+  slotPos: number;
+  date: string; // YYYY-MM-DD — занятость посуточная
+  campaignId: string;
+  partnerId: string;
+  partnerName: string;
+}
+export interface PlayerOccupancy {
+  playerId: string;
+  name: string;
+  adSlots: number;
+  occupied: SlotBooking[];
+}
+
+export interface Asset {
+  id: string;
+  partnerId: string; // владелец ролика (spec_6 §4.5); "" только у legacy
+  kind: string;
+  name: string;
+  path: string;
+  thumb: string;
+  sha256: string;
+  size: number;
+  width: number;
+  height: number;
+  durationS: number;
+  durSec: number; // секунд показа: видео — своя длина, картинка — 5 (авто)
+  createdAt: string;
+}
+
+export type CreativeKind = "standard" | "alpha_overlay" | "alpha_fullscreen";
+
+export interface Creative {
+  id?: string;
+  campaignId?: string;
+  kind: CreativeKind;
+  assetId: string;
+  overlayAssetId: string;
+  durSec: number;
+  fit: string;
+}
+
+export type CampaignStatus = "draft" | "scheduled" | "active" | "completed" | "canceled";
+
+// Посуточная цель/бронь: slotPos=0 — авто на каждый день; date="" — на все
+// дни периода; date=YYYY-MM-DD — на конкретный день (в хранилище всегда с датой).
+export interface CampaignTarget {
+  playerId: string;
+  slotPos: number;
+  date?: string;
+}
+
+export interface Campaign {
+  id?: string;
+  name: string;
+  partnerId: string;
+  partnerName?: string;
+  contractSlotId: string;
+  startDate: string;
+  endDate: string;
+  slotsPerPlayer: number;
+  status: CampaignStatus;
+  createdAt?: string;
+  creative?: Creative | null;
+  targets: CampaignTarget[];
+}
+
+// Отчёт движка конфликтов (spec_6 §5).
+export interface Conflict {
+  campaignId?: string;
+  partnerId?: string;
+  partnerName?: string;
+  slotPos?: number;
+  date?: string; // день конфликта
+  reason?: string; // occupied | out of range | no free slot | no slot chosen
+}
+export interface DaySlot {
+  date: string;
+  slotPos: number;
+}
+export interface PlayerPlan {
+  playerId: string;
+  ok: boolean;
+  assigned: DaySlot[]; // назначения по дням
+  free: number; // минимум свободных позиций среди дней периода
+  conflicts: Conflict[];
+}
+export interface ValidateReport {
+  ok: boolean;
+  players: PlayerPlan[];
+}
+
+export type SyncStatus = "pending" | "syncing" | "synced" | "failed" | "skipped";
+export interface SyncState {
+  playerId: string;
+  day: string;
+  status: SyncStatus;
+  reason?: string;
+  items: number;
+  updatedAt?: string;
+}
+
+// Рантайм-снапшот pull-плеера (spec_7.8): что играет + готовность + онлайн.
+export interface RuntimeView {
+  playerId: string;
+  appliedRevision: string;
+  playingDate: string;
+  playingPlaylist: string;
+  playingItems: number;
+  playingActive: boolean;
+  currentCreativeId?: string;
+  mediaReady: number;
+  mediaTotal: number;
+  diskFreeBytes: number;
+  transfersActive: number;
+  agentVersion: string;
+  hubNow: string;
+  reportedAt: string;
+  online: boolean; // производное: по свежести репорта
+  ageSec: number; // возраст последнего репорта
+  mediaPercent: number;
+}
