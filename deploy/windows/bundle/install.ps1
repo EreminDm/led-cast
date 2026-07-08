@@ -1,16 +1,16 @@
-# ─────────────────────────────────────────────────────────────────────────────
+#===============================================================================
 # ledcast player (pull-режим) — установка на Windows БЕЗ Docker.
 # Запускать от Администратора из папки bundle:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
 #
 # Что делает:
-#   • ставит exe/ffmpeg/данные в $InstallDir (из config.ps1)
-#   • задача планировщика "ledcast-player" — старт ПРИ ЗАГРУЗКЕ (SYSTEM),
+#   - ставит exe/ffmpeg/данные в $InstallDir (из config.ps1)
+#   - задача планировщика "ledcast-player" — старт ПРИ ЗАГРУЗКЕ (SYSTEM),
 #     авто-рестарт при сбое (реализован в run-backend.ps1)
-#   • (опц.) "ledcast-kiosk" — браузер на весь экран при входе пользователя
-#   • качает ffmpeg для Windows, если его нет
+#   - (опц.) "ledcast-kiosk" — браузер на весь экран при входе пользователя
+#   - качает ffmpeg для Windows, если его нет
 # Удаление:  powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
-# ─────────────────────────────────────────────────────────────────────────────
+#===============================================================================
 param(
   [switch]$Uninstall,
   [string]$FfmpegUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"

@@ -32,6 +32,16 @@ echo "==> собрать bundle"
 cp "$SRC/install.ps1" "$SRC/run-backend.ps1" "$SRC/config.example.ps1" "$SRC/README.md" "$OUT/"
 cp "$ROOT/deploy/windows/kiosk-start.ps1" "$OUT/"   # опциональный fullscreen-браузер
 
+# UTF-8 BOM на все .ps1: без него PowerShell на русской (не-UTF8) локали читает
+# файл как CP1251 — кириллица и рамочные символы ломают парсинг. С BOM — UTF-8
+# однозначно на любой Windows/PowerShell (5.1 и 7.x).
+echo "==> UTF-8 BOM на .ps1"
+for f in "$OUT"/*.ps1; do
+  if [ "$(head -c3 "$f" | od -An -tx1 | tr -d ' ')" != "efbbbf" ]; then
+    printf '\357\273\277' | cat - "$f" > "$f.bom" && mv "$f.bom" "$f"
+  fi
+done
+
 echo "==> упаковка zip"
 ( cd "$ROOT/dist" && rm -f "ledcast-player-win-$VERSION.zip" \
     && zip -rq "ledcast-player-win-$VERSION.zip" ledcast-player-win \
