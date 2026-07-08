@@ -1,0 +1,35 @@
+# ledcast player — ручной деплой из bundle (репозиторий не нужен).
+# Собирает крошечный образ из локального прекомпилированного бинаря и запускает.
+#
+#   cp .env.example .env      # заполнить id/hub/token (hub → «Экраны → Конфиг»)
+#   docker compose up -d --build
+#
+# Данные (БД + медиа) — в volume ledcast-data, переживают рестарты/пересборку.
+
+services:
+  player:
+    build:
+      context: .            # контекст = эта папка bundle (бинари + Dockerfile)
+      dockerfile: Dockerfile
+    image: ledcast-player:local
+    container_name: ledcast-player
+
+    # Автоперезапуск: после падения процесса И после ребута хоста; не встаёт
+    # только при ручном `docker compose stop`. Альтернативы: always | on-failure.
+    restart: unless-stopped
+
+    ports:
+      - "8080:8080"
+
+    env_file:
+      - .env
+
+    volumes:
+      - ledcast-data:/data
+      # NATS-creds, если hub ими управляет:
+      # - ./player.creds:/data/nats.creds:ro
+
+    stop_grace_period: 15s
+
+volumes:
+  ledcast-data:
