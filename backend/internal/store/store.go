@@ -125,6 +125,57 @@ func (s *Store) GetComposition(id string) (model.Composition, error) {
 	return c, nil
 }
 
+// SaveComposition пересобирает композицию по id (spec_8): upsert строки +
+// полная замена зон и слоёв. В транзакции. Используется применением экрана из
+// плана (разрешение/блоки с hub) — зоны/canvas перестраиваются целиком.
+func (s *Store) SaveComposition(c model.Composition) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`INSERT INTO compositions (id, name, canvas_w, canvas_h)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, canvas_w=excluded.canvas_w, canvas_h=excluded.canvas_h`,
+		c.ID, c.Name, c.Canvas.W, c.Canvas.H); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`DELETE FROM zones WHERE composition_id = ?`, c.ID); err != nil {
+		return err
+	}
+	for _, z := range c.Zones {
+		var pl any
+		if z.Playlist != "" {
+			pl = z.Playlist
+		}
+		if _, err := tx.Exec(`INSERT INTO zones (id, composition_id, kind, x, y, w, h, playlist_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			z.ID, c.ID, z.Kind, z.Rect.X, z.Rect.Y, z.Rect.W, z.Rect.H, pl); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(`DELETE FROM layers WHERE composition_id = ?`, c.ID); err != nil {
+		return err
+	}
+	for _, l := range c.Layers {
+		vis := 0
+		if l.Visible {
+			vis = 1
+		}
+		if _, err := tx.Exec(`INSERT INTO layers
+			(id, composition_id, kind, z, target, source, opacity, visible, enter_kind, enter_dur, exit_kind, exit_dur)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			l.ID, c.ID, l.Kind, l.Z, l.Target, l.Source, l.Opacity, vis,
+			l.Enter.Kind, l.Enter.DurMs, l.Exit.Kind, l.Exit.DurMs); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // FirstCompositionID возвращает id первой композиции (для bootstrap M2).
 func (s *Store) FirstCompositionID() (string, error) {
 	var id string

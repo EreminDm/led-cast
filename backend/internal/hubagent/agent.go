@@ -105,6 +105,16 @@ func (a *Agent) HubToday() string {
 	return a.HubNow().In(loc).Format("2006-01-02")
 }
 
+// HubTZ — IANA-имя часового пояса парка (для info-часов renderer'а, §13.6).
+func (a *Agent) HubTZ() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.loc == nil {
+		return "UTC"
+	}
+	return a.loc.String()
+}
+
 // CurrentPlan возвращает последний применённый план и есть ли он.
 func (a *Agent) CurrentPlan() (Plan, bool) {
 	a.mu.RLock()
@@ -282,12 +292,7 @@ func (a *Agent) apply(p Plan, fetchedAt string) {
 	a.current = p
 	a.hasPlan = true
 	a.fetchedAt = fetchedAt
-	if loc := loadLoc(p.ServerTime.TZ); loc != nil {
-		a.loc = loc
-	}
-	if off, ok := offsetFromUTC(p.ServerTime.UTC); ok {
-		a.offset = off
-	}
+	a.syncClock(p.ServerTime.TZ, p.ServerTime.UTC)
 	hooks := make([]func(Plan), len(a.hooks))
 	copy(hooks, a.hooks)
 	a.mu.Unlock()
@@ -301,10 +306,18 @@ func (a *Agent) apply(p Plan, fetchedAt string) {
 func (a *Agent) updateOffsetFromBundle(p Plan) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if loc := loadLoc(p.ServerTime.TZ); loc != nil {
+	a.syncClock(p.ServerTime.TZ, p.ServerTime.UTC)
+}
+
+// syncClock обновляет loc/offset по времени hub. Вызывать под удержанным a.mu.
+// Битый/пустой TZ не трогает loc (и логирует warning), битый UTC — offset.
+func (a *Agent) syncClock(tz, utc string) {
+	if loc := loadLoc(tz); loc != nil {
 		a.loc = loc
+	} else if tz != "" {
+		a.log.Warn("hub-agent: не удалось загрузить TZ, остаюсь в прежней зоне (нужна встроенная tzdata?)", "tz", tz)
 	}
-	if off, ok := offsetFromUTC(p.ServerTime.UTC); ok {
+	if off, ok := offsetFromUTC(utc); ok {
 		a.offset = off
 	}
 }
@@ -322,12 +335,7 @@ func (a *Agent) pollTime(ctx context.Context) {
 		return
 	}
 	a.mu.Lock()
-	if loc := loadLoc(st.TZ); loc != nil {
-		a.loc = loc
-	}
-	if off, ok := offsetFromUTC(st.UTC); ok {
-		a.offset = off
-	}
+	a.syncClock(st.TZ, st.UTC)
 	a.mu.Unlock()
 }
 

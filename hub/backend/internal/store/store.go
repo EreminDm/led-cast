@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -84,7 +86,7 @@ func (s *Store) migrate() error {
 // ListPlayers возвращает все плееры, отсортированные по имени.
 func (s *Store) ListPlayers() ([]model.Player, error) {
 	rows, err := s.db.Query(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
-		status, last_seen_at, created_at, mode, pull_token FROM players ORDER BY name`)
+		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation FROM players ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +105,7 @@ func (s *Store) ListPlayers() ([]model.Player, error) {
 // GetPlayer читает один плеер; sql.ErrNoRows если нет.
 func (s *Store) GetPlayer(id string) (model.Player, error) {
 	row := s.db.QueryRow(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
-		status, last_seen_at, created_at, mode, pull_token FROM players WHERE id = ?`, id)
+		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation FROM players WHERE id = ?`, id)
 	return scanPlayer(row)
 }
 
@@ -123,13 +125,14 @@ func (s *Store) SavePlayer(p model.Player) error {
 		created = p.CreatedAt.UTC().Format(time.RFC3339)
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, city=excluded.city, base_url=excluded.base_url,
 			api_token=excluded.api_token, ad_zone_id=excluded.ad_zone_id, ad_slots=excluded.ad_slots,
-			mode=excluded.mode, pull_token=excluded.pull_token`,
-		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken)
+			mode=excluded.mode, pull_token=excluded.pull_token,
+			width=excluded.width, height=excluded.height, blocks=excluded.blocks, orientation=excluded.orientation`,
+		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken, p.Width, p.Height, screenBlocksCSV(p.Blocks), p.Orientation)
 	return err
 }
 
@@ -187,11 +190,13 @@ type scanner interface{ Scan(...any) error }
 // scanPlayer считывает одну строку плеера из *sql.Row или *sql.Rows.
 func scanPlayer(sc scanner) (model.Player, error) {
 	var p model.Player
-	var seen, created string
+	var seen, created, blocks string
 	if err := sc.Scan(&p.ID, &p.Name, &p.City, &p.BaseURL, &p.APIToken, &p.AdZoneID,
-		&p.AdSlots, &p.Status, &seen, &created, &p.Mode, &p.PullToken); err != nil {
+		&p.AdSlots, &p.Status, &seen, &created, &p.Mode, &p.PullToken,
+		&p.Width, &p.Height, &blocks, &p.Orientation); err != nil {
 		return p, err
 	}
+	p.Blocks = parseScreenBlocks(blocks)
 	p.LastSeenAt = parseTimePtr(seen)
 	if t, err := time.Parse(time.RFC3339, created); err == nil {
 		p.CreatedAt = t
@@ -216,4 +221,32 @@ func parseTimePtr(s string) *time.Time {
 		return &t
 	}
 	return nil
+}
+
+// screenBlocksCSV сериализует блоки экрана в колонку players.blocks как kind:pct
+// через запятую (spec_9). Совместимо со spec_8: pct=0 пишется, но на плеере = авто.
+func screenBlocksCSV(b []model.ScreenBlock) string {
+	parts := make([]string, len(b))
+	for i, x := range b {
+		parts[i] = fmt.Sprintf("%s:%d", x.Kind, x.Pct)
+	}
+	return strings.Join(parts, ",")
+}
+
+// parseScreenBlocks разбирает CSV колонки players.blocks в блоки с долями. Терпит
+// оба формата: "kind" (spec_8, pct=0) и "kind:pct" (spec_9). Пусто → nil.
+func parseScreenBlocks(s string) []model.ScreenBlock {
+	if s == "" {
+		return nil
+	}
+	var out []model.ScreenBlock
+	for _, p := range strings.Split(s, ",") {
+		kind, pct := p, 0
+		if i := strings.IndexByte(p, ':'); i >= 0 {
+			kind = p[:i]
+			pct, _ = strconv.Atoi(p[i+1:])
+		}
+		out = append(out, model.ScreenBlock{Kind: kind, Pct: pct})
+	}
+	return out
 }

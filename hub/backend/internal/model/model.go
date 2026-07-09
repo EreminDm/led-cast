@@ -8,17 +8,24 @@ import "time"
 // Player — экран в реестре hub (spec_6 §4.1). id совпадает с player.json.id
 // плеера (spec_5 §4) для сквозной привязки аналитики.
 type Player struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	City       string     `json:"city"`
-	Mode       string     `json:"mode"`               // push | pull (spec_7.2 §3.1); пусто = push
-	BaseURL    string     `json:"baseUrl"`            // адрес плеера для remote API, напр. http://10.0.0.5:8080 (только push)
-	APIToken   string     `json:"apiToken,omitempty"` // bearer-токен плеера (spec_2 §6); секрет
-	AdZoneID   string     `json:"adZoneId"`           // id рекламной зоны; пусто = автоопределение по kind==ad
-	AdSlots    int        `json:"adSlots"`            // вместимость рекламного блока, по умолч. 14
-	Status     string     `json:"status"`             // online | offline | unknown
-	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	City     string `json:"city"`
+	Mode     string `json:"mode"`               // push | pull (spec_7.2 §3.1); пусто = push
+	BaseURL  string `json:"baseUrl"`            // адрес плеера для remote API, напр. http://10.0.0.5:8080 (только push)
+	APIToken string `json:"apiToken,omitempty"` // bearer-токен плеера (spec_2 §6); секрет
+	AdZoneID string `json:"adZoneId"`           // id рекламной зоны; пусто = автоопределение по kind==ad
+	AdSlots  int    `json:"adSlots"`            // вместимость рекламного блока, по умолч. 14
+	// Экран (spec_8/9): разрешение панели, ориентация раскладки и блоки с долями.
+	// Уходят в план — плеер строит композицию. 0/0/пусто = не задано (плеер
+	// оставляет свою дефолт-композицию); orientation/pct пусты → авто (spec_8 §6).
+	Width       int           `json:"width"`
+	Height      int           `json:"height"`
+	Orientation string        `json:"orientation"` // vertical | horizontal | "" (авто по длинной стороне)
+	Blocks      []ScreenBlock `json:"blocks"`
+	Status      string        `json:"status"` // online | offline | unknown
+	LastSeenAt  *time.Time    `json:"lastSeenAt,omitempty"`
+	CreatedAt   time.Time     `json:"createdAt"`
 	// PullToken — per-player секрет pull-плеера (spec_7.9 §3.1): аутентификация
 	// GET /plan, POST /report и /media. Никогда не сериализуется в обычных
 	// ответах API (json:"-"); отдаётся только через /provision и /rotate-token.
@@ -42,6 +49,89 @@ const (
 
 // DefaultAdSlots — вместимость рекламного блока по умолчанию (spec_6 §1).
 const DefaultAdSlots = 14
+
+// Блоки экрана (spec_8) = зоны рендерера. Набор выбирается при создании плеера,
+// уходит в план, плеер строит из них композицию (canvas + зоны).
+const (
+	BlockAd     = "ad"     // рекламный блок
+	BlockInfo   = "info"   // время/дата
+	BlockSocial = "social" // социальный блок
+)
+
+// Ориентация раскладки блоков (spec_9): vertical — сверху вниз, horizontal —
+// слева направо. Пусто = авто по длинной стороне панели (spec_8 §6).
+const (
+	OrientVertical   = "vertical"
+	OrientHorizontal = "horizontal"
+)
+
+// AllBlocks — набор по умолчанию (все блоки) в порядке раскладки сверху вниз.
+var AllBlocks = []string{BlockInfo, BlockSocial, BlockAd}
+
+// ScreenBlock — блок экрана с долей площади (spec_9). Pct — процент вдоль оси
+// раскладки; 0 = не задано (плеер берёт авто-доли spec_8 §6).
+type ScreenBlock struct {
+	Kind string `json:"kind"`
+	Pct  int    `json:"pct"`
+}
+
+// ValidBlock сообщает, известен ли блок (для валидации запроса создания плеера).
+func ValidBlock(b string) bool {
+	return b == BlockAd || b == BlockInfo || b == BlockSocial
+}
+
+// ValidOrientation — допустимая ориентация (пусто = авто).
+func ValidOrientation(o string) bool {
+	return o == "" || o == OrientVertical || o == OrientHorizontal
+}
+
+// DefaultScreenBlocks — все блоки без заданных долей (плеер разложит авто).
+func DefaultScreenBlocks() []ScreenBlock {
+	out := make([]ScreenBlock, len(AllBlocks))
+	for i, k := range AllBlocks {
+		out[i] = ScreenBlock{Kind: k}
+	}
+	return out
+}
+
+// NormalizeScreen оставляет известные блоки, убирает дубли (первый выигрывает),
+// упорядочивает по AllBlocks и приводит суммарный Pct к 100 (последний добирает
+// остаток). Все Pct = 0 → оставляем как есть (авто-раскладка на плеере).
+func NormalizeScreen(in []ScreenBlock) []ScreenBlock {
+	seen := make(map[string]bool, len(in))
+	pct := make(map[string]int, len(in))
+	for _, b := range in {
+		if ValidBlock(b.Kind) && !seen[b.Kind] {
+			seen[b.Kind] = true
+			if b.Pct > 0 {
+				pct[b.Kind] = b.Pct
+			}
+		}
+	}
+	var out []ScreenBlock
+	for _, k := range AllBlocks {
+		if seen[k] {
+			out = append(out, ScreenBlock{Kind: k, Pct: pct[k]})
+		}
+	}
+	sum := 0
+	for _, b := range out {
+		sum += b.Pct
+	}
+	if sum <= 0 || len(out) == 0 {
+		return out // доли не заданы → авто
+	}
+	acc := 0
+	for i := range out {
+		if i == len(out)-1 {
+			out[i].Pct = 100 - acc
+		} else {
+			out[i].Pct = out[i].Pct * 100 / sum
+			acc += out[i].Pct
+		}
+	}
+	return out
+}
 
 // Partner — рекламодатель (Pepsi, Fanta…). Ключ share of voice (spec_5/§4.2).
 type Partner struct {
@@ -196,8 +286,19 @@ type PlanBundle struct {
 	GeneratedAt string      `json:"generatedAt"` // hubclock.Now(), информативно; в revision не входит
 	ServerTime  ServerTime  `json:"serverTime"`
 	HorizonDays int         `json:"horizonDays"`
-	Days        []PlanDay   `json:"days"`  // ровно horizonDays дней, включая пустые
-	Media       []PlanMedia `json:"media"` // объединение медиа за горизонт, дедуп по sha, порядок по sha
+	Days        []PlanDay   `json:"days"`             // ровно horizonDays дней, включая пустые
+	Media       []PlanMedia `json:"media"`            // объединение медиа за горизонт, дедуп по sha, порядок по sha
+	Screen      *PlanScreen `json:"screen,omitempty"` // разрешение+блоки экрана (spec_8); nil = не задано
+}
+
+// PlanScreen — разрешение, ориентация и блоки с долями экрана (spec_8/9). Плеер
+// строит из них композицию (canvas + зоны) и применяет её при получении плана.
+// Входит в revision плана → смена экрана в админке → новая ревизия → переприменение.
+type PlanScreen struct {
+	W           int           `json:"w"`
+	H           int           `json:"h"`
+	Orientation string        `json:"orientation,omitempty"`
+	Blocks      []ScreenBlock `json:"blocks"`
 }
 
 // PlanDay — один день плана: дата + рекламный плейлист (пустой день → items: []).

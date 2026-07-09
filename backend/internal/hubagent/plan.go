@@ -19,8 +19,25 @@ type Plan struct {
 	HorizonDays int         `json:"horizonDays"`
 	Days        []PlanDay   `json:"days"`
 	Media       []PlanMedia `json:"media"`
+	Screen      *Screen     `json:"screen,omitempty"` // разрешение+блоки экрана (spec_8); nil = не задано
 
 	Raw []byte `json:"-"` // исходный JSON бандла
+}
+
+// Screen — разрешение, ориентация и блоки с долями экрана из плана (spec_8/9).
+// Потребитель хука OnPlan строит композицию (canvas + зоны). nil = экран не задан;
+// orientation/pct пусты → плеер раскладывает авто (spec_8 §6).
+type Screen struct {
+	W           int           `json:"w"`
+	H           int           `json:"h"`
+	Orientation string        `json:"orientation"`
+	Blocks      []ScreenBlock `json:"blocks"`
+}
+
+// ScreenBlock — блок экрана: kind зоны + доля площади (%). Pct 0 = не задано (авто).
+type ScreenBlock struct {
+	Kind string `json:"kind"`
+	Pct  int    `json:"pct"`
 }
 
 // ServerTime — время hub из бандла (spec_7.1 §5.1). Основа offset'а плеера.

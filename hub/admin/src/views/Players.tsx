@@ -1,6 +1,42 @@
 import { useEffect, useState } from "react";
 import { api, parseApiError } from "../api";
-import type { Player, PlayerStatus, PlayerZone, ProvisionBundle } from "../types";
+import type { Player, PlayerBlock, PlayerStatus, PlayerZone, ProvisionBundle, ScreenBlock } from "../types";
+import { RES_PRESETS, resKey, resLabel } from "../resolutions";
+import { ScreenPreview } from "../ScreenPreview";
+
+// Блоки экрана (spec_8) в порядке отображения; ключ = kind зоны рендерера.
+const BLOCK_OPTS: { key: PlayerBlock; label: string }[] = [
+  { key: "ad", label: "Реклама" },
+  { key: "info", label: "Время" },
+  { key: "social", label: "Социальный" },
+];
+const BLOCK_LABEL: Record<PlayerBlock, string> = { ad: "Реклама", info: "Время", social: "Социальный" };
+
+const MIN_PCT = 5;
+const BAND: Record<string, number> = { info: 12, social: 20 }; // авто-веса полос (spec_8 §6)
+
+// autoBlocks — доли по умолчанию для набора (реклама доминирует), сумма 100.
+function autoBlocks(kinds: PlayerBlock[]): ScreenBlock[] {
+  const ks = (["info", "social", "ad"] as PlayerBlock[]).filter((k) => kinds.includes(k));
+  if (ks.length === 0) return [];
+  const pcts: number[] = [];
+  if (ks.includes("ad")) {
+    const used = ks.filter((k) => k !== "ad").reduce((s, k) => s + BAND[k], 0);
+    for (const k of ks) pcts.push(k === "ad" ? 100 - used : BAND[k]);
+  } else {
+    const total = ks.reduce((s, k) => s + BAND[k], 0) || ks.length;
+    let acc = 0;
+    ks.forEach((k, i) => {
+      const v = i === ks.length - 1 ? 100 - acc : Math.round((BAND[k] / total) * 100);
+      acc += v;
+      pcts.push(v);
+    });
+  }
+  return ks.map((k, i) => ({ kind: k, pct: pcts[i] }));
+}
+
+const autoOrient = (w: number, h: number): "vertical" | "horizontal" => (h >= w ? "vertical" : "horizontal");
+const sumPct = (b: ScreenBlock[]) => b.reduce((s, x) => s + x.pct, 0);
 
 const BLANK: Player = {
   id: "",
@@ -11,6 +47,10 @@ const BLANK: Player = {
   apiToken: "",
   adZoneId: "",
   adSlots: 14,
+  width: 0,
+  height: 0,
+  orientation: "",
+  blocks: autoBlocks(["ad", "info", "social"]),
   status: "unknown",
 };
 
@@ -404,6 +444,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
             <input className="input tabular-nums" type="number" min={1} max={100} value={p.adSlots} onChange={(e) => set({ adSlots: Number(e.target.value) || 14 })} />
           </Field>
         </div>
+        <ScreenFields p={p} set={set} />
       </div>
       <div className="flex gap-2 mt-4">
         <button className="btn-sky" disabled={!p.id || !p.name || (isPull && !idValid)} onClick={() => onSave(p)}>
@@ -414,6 +455,152 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
         </button>
       </div>
     </aside>
+  );
+}
+
+// ScreenFields (spec_9) — разрешение + блоки + визуальная модель экрана:
+// тумблер ориентации, модель 1:10 с перетаскиваемыми границами и поля процентов.
+// Всё уходит на hub и в план; плеер строит из этого композицию 1:1 с превью.
+function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => void }) {
+  const w = p.width ?? 0;
+  const h = p.height ?? 0;
+  const isPreset = RES_PRESETS.some((r) => r.w === w && r.h === h);
+  const [custom, setCustom] = useState<boolean>(!!w && !isPreset);
+
+  const raw = p.blocks ?? [];
+  const enabled = raw.map((b) => b.kind);
+  // Рабочие блоки: если доли не заданы (данные spec_8, pct=0) — показываем авто.
+  const blocks: ScreenBlock[] = raw.length && sumPct(raw) > 0 ? raw : autoBlocks(enabled);
+  const orient: "vertical" | "horizontal" = p.orientation ? p.orientation : autoOrient(w, h);
+  const hasScreen = w > 0 && h > 0 && blocks.length > 0;
+
+  const toggle = (kind: PlayerBlock) => {
+    const next = enabled.includes(kind) ? enabled.filter((k) => k !== kind) : [...enabled, kind];
+    set({ blocks: autoBlocks(next) }); // смена набора → пересчёт авто-долей
+  };
+
+  // Правка процента числом: клампим и раздаём остаток остальным пропорционально.
+  const setPct = (kind: PlayerBlock, rawVal: number) => {
+    if (blocks.length < 2) return;
+    const i = blocks.findIndex((b) => b.kind === kind);
+    const val = Math.max(MIN_PCT, Math.min(100 - MIN_PCT * (blocks.length - 1), Math.round(rawVal) || 0));
+    const rem = 100 - val;
+    const others = blocks.map((_, j) => j).filter((j) => j !== i);
+    const oSum = others.reduce((s, j) => s + blocks[j].pct, 0) || others.length;
+    const next = blocks.map((b) => ({ ...b }));
+    next[i].pct = val;
+    let acc = 0;
+    others.forEach((j, k) => {
+      next[j].pct = k === others.length - 1 ? rem - acc : Math.max(MIN_PCT, Math.round((blocks[j].pct / oSum) * rem));
+      acc += next[j].pct;
+    });
+    set({ blocks: next });
+  };
+
+  return (
+    <div className="rounded border border-white/10 p-2 space-y-2">
+      <Field label="Разрешение экрана">
+        <select
+          className="input font-mono"
+          value={custom ? "custom" : w && h ? resKey(w, h) : ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "custom") return setCustom(true);
+            setCustom(false);
+            if (!v) return set({ width: 0, height: 0 });
+            const [pw, ph] = v.split("x").map(Number);
+            set({ width: pw, height: ph, orientation: p.orientation || autoOrient(pw, ph) });
+          }}
+        >
+          <option value="">— не задано (дефолт экрана)</option>
+          {RES_PRESETS.map((r) => (
+            <option key={resKey(r.w, r.h)} value={resKey(r.w, r.h)}>
+              {resLabel(r.w, r.h)}
+            </option>
+          ))}
+          <option value="custom">Custom…</option>
+        </select>
+      </Field>
+      {custom && (
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Ширина, px">
+            <input className="input tabular-nums" type="number" min={1} max={10000} value={w || ""} onChange={(e) => set({ width: Number(e.target.value) || 0 })} />
+          </Field>
+          <Field label="Высота, px">
+            <input className="input tabular-nums" type="number" min={1} max={10000} value={h || ""} onChange={(e) => set({ height: Number(e.target.value) || 0 })} />
+          </Field>
+        </div>
+      )}
+      <Field label="Блоки">
+        <div className="flex gap-2">
+          {BLOCK_OPTS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => toggle(key)}
+              className={`flex-1 rounded border px-2 py-1.5 text-xs ${
+                enabled.includes(key)
+                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                  : "border-white/10 text-white/40 hover:border-white/20"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Field>
+
+      {!hasScreen && (
+        <p className="text-[11px] text-white/30">
+          Задай разрешение — появится модель экрана. Иначе плеер оставит свою композицию.
+        </p>
+      )}
+
+      {hasScreen && (
+        <>
+          <Field label="Ориентация раскладки">
+            <div className="flex gap-2">
+              {(["vertical", "horizontal"] as const).map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  onClick={() => set({ orientation: o })}
+                  className={`flex-1 rounded border px-2 py-1.5 text-xs ${
+                    orient === o ? "border-sky-400/60 bg-sky-500/20 text-sky-200" : "border-white/10 text-white/50 hover:border-white/20"
+                  }`}
+                >
+                  {o === "vertical" ? "Вертикально ↓" : "Горизонтально →"}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <div className="py-1">
+            <ScreenPreview w={w} h={h} orientation={orient} blocks={blocks} onChange={(b) => set({ blocks: b })} />
+            <p className="mt-1 text-center text-[10px] text-white/30">
+              модель 1:10 — тяни границы блоков
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            {blocks.map((b) => (
+              <div key={b.kind} className="flex items-center gap-2 text-xs">
+                <span className="w-24 text-white/60">{BLOCK_LABEL[b.kind]}</span>
+                <input
+                  className="input tabular-nums w-20"
+                  type="number"
+                  min={MIN_PCT}
+                  max={100}
+                  value={b.pct}
+                  onChange={(e) => setPct(b.kind, Number(e.target.value))}
+                />
+                <span className="text-white/40">%</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -6,6 +6,19 @@ export type PlayerStatus = "online" | "offline" | "unknown";
 // забирает план (GET /plan) и медиа, baseUrl необязателен.
 export type PlayerMode = "push" | "pull";
 
+// Блоки экрана (spec_8) = зоны рендерера: реклама / время / социальный.
+export type PlayerBlock = "ad" | "info" | "social";
+
+// Ориентация раскладки блоков (spec_9): vertical — сверху вниз, horizontal —
+// слева направо. "" = авто по длинной стороне.
+export type ScreenOrientation = "vertical" | "horizontal" | "";
+
+// Блок экрана с долей площади (spec_9). pct — процент вдоль оси раскладки.
+export interface ScreenBlock {
+  kind: PlayerBlock;
+  pct: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -15,6 +28,12 @@ export interface Player {
   apiToken?: string;
   adZoneId: string;
   adSlots: number;
+  // Экран (spec_8/9): разрешение панели, ориентация раскладки и блоки с долями.
+  // 0/0/пусто = не задано (плеер оставляет дефолт); orientation/pct пусты → авто.
+  width?: number;
+  height?: number;
+  orientation?: ScreenOrientation;
+  blocks?: ScreenBlock[];
   status: PlayerStatus;
   lastSeenAt?: string;
   // Пусто у нового плеера — поле выставляет бэкенд; "" в JSON ломает time.Time.

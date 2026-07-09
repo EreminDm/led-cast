@@ -23,6 +23,13 @@ import (
 	"ledcast/internal/ws"
 )
 
+// HubClock — время hub (offset к часам + TZ парка) для info-часов renderer'а
+// (§13.6). Реализуется hubagent.Agent; nil в одиночном/push-режиме.
+type HubClock interface {
+	HubNow() time.Time
+	HubTZ() string
+}
+
 // Deps — зависимости REST-слоя.
 type Deps struct {
 	Version   string
@@ -33,7 +40,8 @@ type Deps struct {
 	Transfers *transfer.Manager
 	Player    player.Identity // идентичность плеера (spec_5 §4)
 	MediaDir  string
-	APIToken  string // bearer-токен для мутаций (spec_2 §6); пусто = открыто
+	APIToken  string   // bearer-токен для мутаций (spec_2 §6); пусто = открыто
+	HubClock  HubClock // источник времени hub для /api/clock; nil = локальные часы
 
 	// Аналитика (spec_5): параметры для renderer'а (скриншоты).
 	AnalyticsShotWidth    int
@@ -60,6 +68,7 @@ func Router(d Deps) http.Handler {
 		api.Get("/state", s.getState)
 		api.Get("/status", s.getStatus)
 		api.Get("/player", s.getPlayer)
+		api.Get("/clock", s.getClock) // время hub для info-часов renderer'а (§13.6)
 
 		// Документация: Swagger UI (встроен) + сырая OpenAPI-спека.
 		api.Get("/openapi.yaml", s.serveOpenAPI)
@@ -148,6 +157,25 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 		"status":  "ok",
 		"version": s.d.Version,
 		"time":    time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// getClock — время для info-часов renderer'а (§13.6). В pull-режиме отдаём время
+// hub (offset+TZ парка) — чтобы часы на экране не зависели от системных часов
+// машины; иначе локальные часы (source=local, tz пуст → зона браузера).
+func (s *server) getClock(w http.ResponseWriter, _ *http.Request) {
+	if c := s.d.HubClock; c != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"epochMs": c.HubNow().UnixMilli(),
+			"tz":      c.HubTZ(),
+			"source":  "hub",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"epochMs": time.Now().UnixMilli(),
+		"tz":      "",
+		"source":  "local",
 	})
 }
 

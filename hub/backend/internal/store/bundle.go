@@ -109,6 +109,12 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 	// Стабильный порядок манифеста — по sha, независимо от порядка встречи по дням.
 	sort.Slice(bundle.Media, func(i, j int) bool { return bundle.Media[i].SHA256 < bundle.Media[j].SHA256 })
 
+	// Экран (spec_8): если у плеера задано разрешение — кладём его в бандл (плеер
+	// построит композицию). Нет плеера/размера → screen остаётся nil (дефолт-режим).
+	if pconf, err := s.GetPlayer(playerID); err == nil && pconf.Width > 0 && pconf.Height > 0 {
+		bundle.Screen = &model.PlanScreen{W: pconf.Width, H: pconf.Height, Orientation: pconf.Orientation, Blocks: pconf.Blocks}
+	}
+
 	rev, err := planRevision(bundle)
 	if err != nil {
 		return model.PlanBundle{}, err
@@ -125,7 +131,8 @@ func planRevision(b model.PlanBundle) (string, error) {
 		Days        []model.PlanDay   `json:"days"`
 		Media       []model.PlanMedia `json:"media"`
 		HorizonDays int               `json:"horizonDays"`
-	}{b.Days, b.Media, b.HorizonDays}
+		Screen      *model.PlanScreen `json:"screen,omitempty"`
+	}{b.Days, b.Media, b.HorizonDays, b.Screen}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", err

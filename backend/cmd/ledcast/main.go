@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // встроенная IANA-база TZ: LoadLocation работает и на Windows (нет системной zoneinfo)
 
 	"ledcast/internal/api"
 	"ledcast/internal/dayrotation"
@@ -25,6 +26,7 @@ import (
 	"ledcast/internal/model"
 	"ledcast/internal/player"
 	"ledcast/internal/scheduler"
+	"ledcast/internal/screen"
 	"ledcast/internal/state"
 	"ledcast/internal/store"
 	"ledcast/internal/transfer"
@@ -122,6 +124,28 @@ func main() {
 	ident := player.Resolve(cfgPath, *playerID, *playerName)
 	slog.Info("player identity", "id", ident.ID, "name", ident.Name)
 
+	// Hub-agent (spec_7.4) создаём до роутера, чтобы отдать renderer'у время hub
+	// для info-часов (/api/clock, §13.6). Остальная проводка агента (media-sync,
+	// day-scheduler, reporter) — ниже, после старта сервера.
+	var agent *hubagent.Agent
+	if *hubURL != "" {
+		agent = hubagent.New(hubagent.Config{
+			HubURL:    *hubURL,
+			HubToken:  *hubToken,
+			NATSURL:   *hubNATSURL,
+			NATSCreds: *hubNATSCreds,
+			PlayerID:  ident.ID,
+			Version:   version,
+			Poll:      *hubPoll,
+			TimePoll:  *hubTimePoll,
+		}, db, transfers, logger)
+	}
+	// Типизированный nil *Agent нельзя класть в интерфейс напрямую (стал бы non-nil).
+	var hubClock api.HubClock
+	if agent != nil {
+		hubClock = agent
+	}
+
 	handler := api.Router(api.Deps{
 		Version:               version,
 		Store:                 db,
@@ -132,6 +156,7 @@ func main() {
 		Player:                ident,
 		MediaDir:              *mediaDir,
 		APIToken:              *apiToken,
+		HubClock:              hubClock,
 		AnalyticsShotWidth:    *analyticsShotWidth,
 		AnalyticsSampleEveryN: *analyticsSampleEveryN,
 	})
@@ -157,21 +182,10 @@ func main() {
 	// Поднять менеджер передач: возобновить незавершённые pull-загрузки (spec_3).
 	transfers.Start(ctx)
 
-	// Hub-agent (spec_7.4): pull-раздача плана от hub. Включается только при
-	// --hub-url; иначе плеер работает как раньше (одиночный/push-режим).
-	// Потребители OnPlan (media-sync 7.5, day-scheduler 7.6) подключатся здесь.
+	// Hub-agent (spec_7.4): pull-раздача плана от hub. Агент уже создан выше (до
+	// роутера — для /api/clock); здесь подключаем потребителей OnPlan: media-sync
+	// (7.5), day-scheduler (7.6), reporter (7.7). Всё это — только при --hub-url.
 	if *hubURL != "" {
-		agent := hubagent.New(hubagent.Config{
-			HubURL:    *hubURL,
-			HubToken:  *hubToken,
-			NATSURL:   *hubNATSURL,
-			NATSCreds: *hubNATSCreds,
-			PlayerID:  ident.ID,
-			Version:   version,
-			Poll:      *hubPoll,
-			TimePoll:  *hubTimePoll,
-		}, db, transfers, logger)
-
 		// Media-sync (spec_7.5): по каждому применённому плану готовит медиа —
 		// докачивает недостающее pull-передачей и держит окно [сегодня..+7].
 		syncer = mediasync.New(mediasync.Config{
@@ -184,6 +198,10 @@ func main() {
 		})
 		agent.OnPlan(syncer.OnPlan)
 		go syncer.Run(ctx)
+
+		// Экран (spec_8): по плану строит композицию из разрешения+блоков, заданных
+		// на hub, и рассылает рендереру. Применяет только при смене конфигурации.
+		agent.OnPlan(screen.New(db, st, hub, logger).OnPlan)
 
 		// Day-scheduler (spec_7.6): по времени hub ставит плейлист текущего дня в
 		// ad-зону с гейтом готовности медиа; ротация на суточной границе hub.

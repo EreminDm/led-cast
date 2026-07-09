@@ -82,6 +82,25 @@ func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
 			"id плеера должен подходить под ^[A-Za-z0-9_-]+$ (subject-safe для NATS)", nil)
 		return
 	}
+	// Экран (spec_8): разрешение задаётся парой (оба 0 = не задано), в разумных
+	// пределах; блоки нормализуем к известному набору. Экран задан, а блоки пусты
+	// → берём все.
+	if (p.Width == 0) != (p.Height == 0) {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "width и height задаются вместе", nil)
+		return
+	}
+	if p.Width < 0 || p.Height < 0 || p.Width > 10000 || p.Height > 10000 {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "разрешение вне диапазона 1..10000", nil)
+		return
+	}
+	if !model.ValidOrientation(p.Orientation) {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "orientation: vertical | horizontal | пусто", nil)
+		return
+	}
+	p.Blocks = model.NormalizeScreen(p.Blocks)
+	if p.Width > 0 && len(p.Blocks) == 0 {
+		p.Blocks = model.DefaultScreenBlocks()
+	}
 	// Реестр hub — единая точка истины по парку: адрес и имя экрана уникальны
 	// (два разных id не могут смотреть на один плеер или называться одинаково).
 	others, err := s.d.Store.ListPlayers()
