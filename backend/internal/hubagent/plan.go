@@ -58,9 +58,10 @@ type PlanDay struct {
 
 // PlanPlaylist — плейлист дня; медиа адресуются по sha256.
 type PlanPlaylist struct {
-	ID    string     `json:"id"`
-	Loop  bool       `json:"loop"`
-	Items []PlanItem `json:"items"`
+	ID      string     `json:"id"`
+	Loop    bool       `json:"loop"`
+	AdSlots int        `json:"adSlots"` // ёмкость рекламного блока дня (spec_10); 0 = не задано (старый бандл)
+	Items   []PlanItem `json:"items"`
 }
 
 // PlanItem — слот бандла (контент-адрес + атрибуция, spec_7.2 §4.1.2).
@@ -73,6 +74,7 @@ type PlanItem struct {
 	CreativeID     string `json:"creativeId"`
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
+	SlotPos        int    `json:"slotPos"` // позиция слота в дне 1..adSlots (spec_10); 0 = не задано
 }
 
 // PlanMedia — запись манифеста медиа (spec_7.2 §4.1.3).
@@ -121,12 +123,26 @@ func (p Plan) validate(wantPlayerID string) error {
 		}
 	}
 	for _, d := range p.Days {
+		slots := d.Playlist.AdSlots
+		seenSlot := make(map[int]bool, len(d.Playlist.Items))
 		for _, it := range d.Playlist.Items {
 			if it.AssetSha == "" || !media[it.AssetSha] {
 				return fmt.Errorf("day %s: assetSha %q missing in manifest", d.Date, it.AssetSha)
 			}
 			if it.OverlaySha != "" && !media[it.OverlaySha] {
 				return fmt.Errorf("day %s: overlaySha %q missing in manifest", d.Date, it.OverlaySha)
+			}
+			// slotPos (spec_10): при заданной ёмкости позиция в диапазоне 1..adSlots
+			// и уникальна в дне. adSlots==0 или slotPos==0 (старый бандл) → пропускаем
+			// (обратная совместимость — раскладка авто, без сетки).
+			if slots > 0 && it.SlotPos != 0 {
+				if it.SlotPos < 1 || it.SlotPos > slots {
+					return fmt.Errorf("day %s: slotPos %d out of range 1..%d", d.Date, it.SlotPos, slots)
+				}
+				if seenSlot[it.SlotPos] {
+					return fmt.Errorf("day %s: duplicate slotPos %d", d.Date, it.SlotPos)
+				}
+				seenSlot[it.SlotPos] = true
 			}
 		}
 	}

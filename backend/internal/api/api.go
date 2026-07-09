@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"ledcast/internal/hubagent"
 	"ledcast/internal/ingest"
 	"ledcast/internal/player"
 	"ledcast/internal/state"
@@ -30,6 +31,19 @@ type HubClock interface {
 	HubTZ() string
 }
 
+// PlanSource — источник недельного плана и «сегодня» по времени hub (spec_10) для
+// /api/plan/week. Реализуется hubagent.Agent; nil в одиночном/push-режиме
+// (календарь недоступен — вкладка показывает заглушку).
+type PlanSource interface {
+	CurrentPlan() (hubagent.Plan, bool)
+	HubToday() string
+}
+
+// MediaSyncer — media-sync плеера (spec_7.5) для ручного «синхронизировать сейчас»
+// (spec_10): форс-реконсиляция вместо ожидания поллинга. Реализуется
+// *mediasync.Syncer; nil в push/одиночном режиме.
+type MediaSyncer interface{ Kick() }
+
 // Deps — зависимости REST-слоя.
 type Deps struct {
 	Version   string
@@ -40,8 +54,10 @@ type Deps struct {
 	Transfers *transfer.Manager
 	Player    player.Identity // идентичность плеера (spec_5 §4)
 	MediaDir  string
-	APIToken  string   // bearer-токен для мутаций (spec_2 §6); пусто = открыто
-	HubClock  HubClock // источник времени hub для /api/clock; nil = локальные часы
+	APIToken  string      // bearer-токен для мутаций (spec_2 §6); пусто = открыто
+	HubClock  HubClock    // источник времени hub для /api/clock; nil = локальные часы
+	Plan      PlanSource  // источник недельного плана для /api/plan/week; nil = нет hub-агента
+	Syncer    MediaSyncer // media-sync для /api/plan/sync (spec_10); nil = push/одиночный
 
 	// Аналитика (spec_5): параметры для renderer'а (скриншоты).
 	AnalyticsShotWidth    int
@@ -68,7 +84,9 @@ func Router(d Deps) http.Handler {
 		api.Get("/state", s.getState)
 		api.Get("/status", s.getStatus)
 		api.Get("/player", s.getPlayer)
-		api.Get("/clock", s.getClock) // время hub для info-часов renderer'а (§13.6)
+		api.Get("/clock", s.getClock)        // время hub для info-часов renderer'а (§13.6)
+		api.Get("/plan/week", s.getPlanWeek) // недельный календарь + прогресс загрузки (spec_10)
+		api.Post("/plan/sync", s.syncNow)    // форс-реконсиляция media-sync (spec_10)
 
 		// Документация: Swagger UI (встроен) + сырая OpenAPI-спека.
 		api.Get("/openapi.yaml", s.serveOpenAPI)

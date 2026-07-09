@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import type { Asset, Composition, Partner, Playlist, Schedule, Status } from "./types";
+import { fmtBytes } from "./format";
+import type { Asset, Composition, Partner, PlanWeek, Playlist, Schedule, Status } from "./types";
 import { Live } from "./views/Live";
 import { Library } from "./views/Library";
 import { Playlists } from "./views/Playlists";
@@ -25,6 +26,7 @@ export function App() {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
+  const [planWeek, setPlanWeek] = useState<PlanWeek | null>(null);
   const [err, setErr] = useState<string>("");
 
   const refresh = useCallback(async () => {
@@ -63,6 +65,13 @@ export function App() {
       } catch {
         setStatus(null);
       }
+      // Недельный план + прогресс загрузки (spec_10) — живой поллинг для календаря
+      // и глобального индикатора; недоступность не критична (push/нет hub).
+      try {
+        setPlanWeek(await api.planWeek());
+      } catch {
+        /* календарь недоступен */
+      }
     };
     void tick();
     const iv = setInterval(tick, 1500);
@@ -88,7 +97,8 @@ export function App() {
             </button>
           ))}
         </nav>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-4">
+          <DownloadIndicator planWeek={planWeek} />
           <StatusPill status={status} />
         </div>
       </header>
@@ -99,9 +109,28 @@ export function App() {
         {tab === "live" && comp && <Live comp={comp} playlists={playlists} assets={assets} status={status} onChange={refresh} />}
         {tab === "library" && <Library assets={assets} onChange={refresh} />}
         {tab === "playlists" && <Playlists playlists={playlists} assets={assets} partners={partners} onChange={refresh} />}
-        {tab === "schedules" && <Schedules schedules={schedules} onChange={refresh} />}
+        {tab === "schedules" && <Schedules planWeek={planWeek} schedules={schedules} onChange={refresh} />}
         {tab === "analytics" && <Analytics partners={partners} onChange={refresh} />}
       </main>
+    </div>
+  );
+}
+
+// DownloadIndicator — глобальный прогресс докачки медиа (spec_10 §6, T10.4):
+// виден в шапке на всех вкладках. Полная загрузка → «медиа готово».
+function DownloadIndicator({ planWeek }: { planWeek: PlanWeek | null }) {
+  if (!planWeek || !planWeek.available || planWeek.media.total === 0) return null;
+  const m = planWeek.media;
+  if (m.ready >= m.total) return <span className="text-sm text-emerald-300/90">✓ медиа готово</span>;
+  return (
+    <div className="flex items-center gap-2 text-sm" title={`${fmtBytes(m.bytesReady)} из ${fmtBytes(m.bytesTotal)}`}>
+      <span className="text-amber-300">⬇ загрузка</span>
+      <div className="w-24 h-1.5 rounded bg-white/10 overflow-hidden">
+        <div className="h-full bg-amber-400 transition-all" style={{ width: `${m.percent}%` }} />
+      </div>
+      <span className="text-white/60 tabular-nums">
+        {m.ready}/{m.total} · {Math.round(m.percent)}%
+      </span>
     </div>
   );
 }

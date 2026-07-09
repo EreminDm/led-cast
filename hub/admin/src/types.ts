@@ -205,7 +205,59 @@ export interface RuntimeView {
   agentVersion: string;
   hubNow: string;
   reportedAt: string;
+  mediaBytesReady: number; // spec_11: байтовый прогресс окна
+  mediaBytesTotal: number;
   online: boolean; // производное: по свежести репорта
   ageSec: number; // возраст последнего репорта
-  mediaPercent: number;
+  mediaPercent: number; // файловый %
+  downloadPercent: number; // байтовый % (spec_11; фолбэк на файловый)
+}
+
+// Модалка «Раздача» (spec_11 §5.2): недельный план экрана + статусы слотов из
+// отчёта плеера. Зеркало /api/plan/week плеера, собранное на hub.
+export type CalSlotState = "free" | "ready" | "downloading" | "pending" | "failed" | "unknown";
+export interface CalContent {
+  assetSha: string;
+  name: string;
+  kind: string;
+  sizeBytes: number;
+  durSec: number;
+  creativeId?: string;
+  partnerId?: string;
+  contractSlotId?: string;
+  hasOverlay?: boolean;
+}
+export interface CalSlot {
+  pos: number;
+  state: CalSlotState;
+  percent?: number;
+  content?: CalContent | null;
+}
+export interface CalDay {
+  date: string;
+  isToday: boolean;
+  capacity: number;
+  filled: number;
+  slots: CalSlot[];
+}
+export interface CalMedia {
+  ready: number;
+  total: number;
+  bytesReady: number;
+  bytesTotal: number;
+  percent: number;
+}
+export interface PlayerCalendar {
+  playerId: string;
+  reported: boolean;
+  online: boolean;
+  reportedAt?: string;
+  ageSec: number;
+  appliedRevision?: string;
+  planRevision?: string;
+  planStale: boolean;
+  timezone?: string;
+  today: string;
+  media: CalMedia;
+  days: CalDay[];
 }

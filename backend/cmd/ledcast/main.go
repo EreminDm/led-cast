@@ -145,6 +145,22 @@ func main() {
 	if agent != nil {
 		hubClock = agent
 	}
+	// Источник недельного плана для /api/plan/week (spec_10) — тот же агент.
+	var planSrc api.PlanSource
+	if agent != nil {
+		planSrc = agent
+	}
+	// Media-sync (spec_7.5) создаём до роутера — /api/plan/sync (spec_10) дёргает его
+	// «синхронизировать сейчас». Потребители OnPlan подключаются ниже, после сервера.
+	if *hubURL != "" {
+		syncer = mediasync.New(mediasync.Config{
+			Store: db, Transfers: transfers, HubURL: *hubURL, HubToken: *hubToken, MediaDir: *mediaDir, Logger: logger,
+		})
+	}
+	var mediaSyncer api.MediaSyncer
+	if syncer != nil {
+		mediaSyncer = syncer
+	}
 
 	handler := api.Router(api.Deps{
 		Version:               version,
@@ -157,6 +173,8 @@ func main() {
 		MediaDir:              *mediaDir,
 		APIToken:              *apiToken,
 		HubClock:              hubClock,
+		Plan:                  planSrc,
+		Syncer:                mediaSyncer,
 		AnalyticsShotWidth:    *analyticsShotWidth,
 		AnalyticsSampleEveryN: *analyticsSampleEveryN,
 	})
@@ -186,16 +204,8 @@ func main() {
 	// роутера — для /api/clock); здесь подключаем потребителей OnPlan: media-sync
 	// (7.5), day-scheduler (7.6), reporter (7.7). Всё это — только при --hub-url.
 	if *hubURL != "" {
-		// Media-sync (spec_7.5): по каждому применённому плану готовит медиа —
-		// докачивает недостающее pull-передачей и держит окно [сегодня..+7].
-		syncer = mediasync.New(mediasync.Config{
-			Store:     db,
-			Transfers: transfers,
-			HubURL:    *hubURL,
-			HubToken:  *hubToken,
-			MediaDir:  *mediaDir,
-			Logger:    logger,
-		})
+		// Media-sync (spec_7.5) уже создан до роутера; подключаем потребителей OnPlan:
+		// докачка медиа по плану и удержание окна [сегодня..+7].
 		agent.OnPlan(syncer.OnPlan)
 		go syncer.Run(ctx)
 

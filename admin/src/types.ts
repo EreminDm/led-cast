@@ -151,3 +151,57 @@ export interface Status {
   renderer: RendererStatus;
   compositionId: string;
 }
+
+// Недельный календарь плана + прогресс загрузки медиа (spec_10).
+export type SlotState = "free" | "ready" | "downloading" | "pending" | "failed";
+export interface PlanWeekOverlay {
+  assetSha: string;
+  name: string;
+  state: SlotState;
+  percent?: number;
+}
+export interface PlanWeekContent {
+  assetSha: string;
+  name: string;
+  kind: string;
+  sizeBytes: number;
+  durSec: number;
+  width: number;
+  height: number;
+  creativeId?: string;
+  partnerId?: string;
+  contractSlotId?: string;
+  overlay?: PlanWeekOverlay | null;
+}
+export interface PlanWeekSlot {
+  pos: number;
+  state: SlotState;
+  percent?: number;
+  content?: PlanWeekContent | null;
+}
+export interface PlanWeekDay {
+  date: string;
+  isToday: boolean;
+  onAir: boolean;
+  dayReady: boolean;
+  capacity: number;
+  filled: number;
+  slots: PlanWeekSlot[];
+}
+export interface PlanWeekMedia {
+  ready: number;
+  total: number;
+  bytesReady: number;
+  bytesTotal: number;
+  percent: number;
+}
+export interface PlanWeek {
+  available: boolean;
+  timezone?: string;
+  today?: string;
+  revision?: string;
+  generatedAt?: string;
+  media: PlanWeekMedia;
+  diskFreeBytes?: number;
+  days: PlanWeekDay[];
+}

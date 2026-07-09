@@ -4,6 +4,7 @@ import type {
   CountRow,
   Layer,
   Partner,
+  PlanWeek,
   PlayEvent,
   Playlist,
   Schedule,
@@ -72,6 +73,10 @@ export const api = {
   takeover: (body: { source?: string; opacity?: number; transition?: Transition }) =>
     fetch("/api/takeover", { method: "POST", headers: JSON_H, body: JSON.stringify(body) }).then(j<Layer>),
   takeoverClear: () => fetch("/api/takeover", { method: "DELETE" }).then(j<Layer>),
+
+  // Недельный календарь плана + прогресс загрузки медиа (spec_10).
+  planWeek: () => fetch("/api/plan/week").then(j<PlanWeek>),
+  syncNow: () => fetch("/api/plan/sync", { method: "POST" }).then(j<unknown>),
 
   schedules: () => fetch("/api/schedules").then(j<Schedule[]>),
   saveSchedule: (sc: Schedule) =>

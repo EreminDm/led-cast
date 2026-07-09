@@ -12,19 +12,21 @@ import (
 func (s *Store) UpsertRuntime(rt model.PlayerRuntime) error {
 	_, err := s.db.Exec(`INSERT INTO player_runtime
 		(player_id, applied_revision, playing_date, playing_playlist, playing_items, playing_active,
-		 current_creative_id, media_ready, media_total, disk_free_bytes, transfers_active,
-		 agent_version, hub_now, reported_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		 current_creative_id, media_ready, media_total, media_bytes_ready, media_bytes_total, media_detail,
+		 disk_free_bytes, transfers_active, agent_version, hub_now, reported_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(player_id) DO UPDATE SET
 			applied_revision=excluded.applied_revision, playing_date=excluded.playing_date,
 			playing_playlist=excluded.playing_playlist, playing_items=excluded.playing_items,
 			playing_active=excluded.playing_active, current_creative_id=excluded.current_creative_id,
 			media_ready=excluded.media_ready, media_total=excluded.media_total,
+			media_bytes_ready=excluded.media_bytes_ready, media_bytes_total=excluded.media_bytes_total,
+			media_detail=excluded.media_detail,
 			disk_free_bytes=excluded.disk_free_bytes, transfers_active=excluded.transfers_active,
 			agent_version=excluded.agent_version, hub_now=excluded.hub_now, reported_at=excluded.reported_at`,
 		rt.PlayerID, rt.AppliedRevision, rt.PlayingDate, rt.PlayingPlaylist, rt.PlayingItems, boolToInt(rt.PlayingActive),
-		rt.CurrentCreativeID, rt.MediaReady, rt.MediaTotal, rt.DiskFreeBytes, rt.TransfersActive,
-		rt.AgentVersion, rt.HubNow, rt.ReportedAt.UTC().Format(time.RFC3339))
+		rt.CurrentCreativeID, rt.MediaReady, rt.MediaTotal, rt.MediaBytesReady, rt.MediaBytesTotal, rt.MediaDetail,
+		rt.DiskFreeBytes, rt.TransfersActive, rt.AgentVersion, rt.HubNow, rt.ReportedAt.UTC().Format(time.RFC3339))
 	return err
 }
 
@@ -33,6 +35,7 @@ func (s *Store) GetRuntime(playerID string) (model.PlayerRuntime, bool, error) {
 	row := s.db.QueryRow(`SELECT player_id, COALESCE(applied_revision,''), COALESCE(playing_date,''),
 		COALESCE(playing_playlist,''), COALESCE(playing_items,0), COALESCE(playing_active,0),
 		COALESCE(current_creative_id,''), COALESCE(media_ready,0), COALESCE(media_total,0),
+		COALESCE(media_bytes_ready,0), COALESCE(media_bytes_total,0), COALESCE(media_detail,''),
 		COALESCE(disk_free_bytes,0), COALESCE(transfers_active,0), COALESCE(agent_version,''),
 		COALESCE(hub_now,''), reported_at FROM player_runtime WHERE player_id = ?`, playerID)
 	rt, err := scanRuntime(row)
@@ -50,6 +53,7 @@ func (s *Store) ListRuntime() ([]model.PlayerRuntime, error) {
 	rows, err := s.db.Query(`SELECT player_id, COALESCE(applied_revision,''), COALESCE(playing_date,''),
 		COALESCE(playing_playlist,''), COALESCE(playing_items,0), COALESCE(playing_active,0),
 		COALESCE(current_creative_id,''), COALESCE(media_ready,0), COALESCE(media_total,0),
+		COALESCE(media_bytes_ready,0), COALESCE(media_bytes_total,0), COALESCE(media_detail,''),
 		COALESCE(disk_free_bytes,0), COALESCE(transfers_active,0), COALESCE(agent_version,''),
 		COALESCE(hub_now,''), reported_at FROM player_runtime`)
 	if err != nil {
@@ -93,6 +97,7 @@ func scanRuntime(sc scanner) (model.PlayerRuntime, error) {
 	var reported string
 	if err := sc.Scan(&rt.PlayerID, &rt.AppliedRevision, &rt.PlayingDate, &rt.PlayingPlaylist,
 		&rt.PlayingItems, &active, &rt.CurrentCreativeID, &rt.MediaReady, &rt.MediaTotal,
+		&rt.MediaBytesReady, &rt.MediaBytesTotal, &rt.MediaDetail,
 		&rt.DiskFreeBytes, &rt.TransfersActive, &rt.AgentVersion, &rt.HubNow, &reported); err != nil {
 		return rt, err
 	}

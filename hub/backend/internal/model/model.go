@@ -309,13 +309,15 @@ type PlanDay struct {
 
 // PlanPlaylist — плейлист дня в бандле; ссылки на медиа контент-адресные (по sha).
 type PlanPlaylist struct {
-	ID    string     `json:"id"`
-	Loop  bool       `json:"loop"`
-	Items []PlanItem `json:"items"`
+	ID      string     `json:"id"`
+	Loop    bool       `json:"loop"`
+	AdSlots int        `json:"adSlots"` // ёмкость рекламного блока дня (spec_10): позиций слотов 1..adSlots
+	Items   []PlanItem `json:"items"`
 }
 
-// PlanItem — слот бандла (spec_7.2 §4.1.2): медиа по sha256, без hub-контекста
-// (slotPos/campaign*); атрибуция creativeId/partnerId/contractSlotId сохранена.
+// PlanItem — слот бандла (spec_7.2 §4.1.2): медиа по sha256; атрибуция
+// creativeId/partnerId/contractSlotId сохранена. slotPos — позиция контракт-слота
+// в дне (spec_10, для сетки «занят/свободен»); campaign* в план не уходят.
 type PlanItem struct {
 	AssetSha       string `json:"assetSha"`
 	OverlaySha     string `json:"overlaySha,omitempty"`
@@ -325,6 +327,7 @@ type PlanItem struct {
 	CreativeID     string `json:"creativeId"`
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
+	SlotPos        int    `json:"slotPos"` // позиция слота в дне 1..adSlots (spec_10)
 }
 
 // PlayerRuntime — последний снапшот-репорт pull-плеера (spec_7.8, приём 7.7).
@@ -339,6 +342,9 @@ type PlayerRuntime struct {
 	CurrentCreativeID string    `json:"currentCreativeId,omitempty"`
 	MediaReady        int       `json:"mediaReady"`
 	MediaTotal        int       `json:"mediaTotal"`
+	MediaBytesReady   int64     `json:"mediaBytesReady"` // spec_11: байтовый прогресс окна
+	MediaBytesTotal   int64     `json:"mediaBytesTotal"`
+	MediaDetail       string    `json:"-"` // сырой JSON notReady[] (для модалки слотов); наружу не отдаём
 	DiskFreeBytes     int64     `json:"diskFreeBytes"`
 	TransfersActive   int       `json:"transfersActive"`
 	AgentVersion      string    `json:"agentVersion"`

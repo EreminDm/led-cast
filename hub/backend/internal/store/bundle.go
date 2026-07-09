@@ -28,6 +28,14 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(publicBaseURL), "/")
 
+	// Конфиг плеера — источник ёмкости слотов (spec_10) и разрешения экрана (spec_8).
+	// Ошибка/нет плеера → adSlots=0 (плеер деградирует до плоского списка без сетки).
+	pconf, pconfErr := s.GetPlayer(playerID)
+	adSlots := 0
+	if pconfErr == nil {
+		adSlots = pconf.AdSlots
+	}
+
 	bundle := model.PlanBundle{
 		PlayerID:    playerID,
 		HorizonDays: horizonDays,
@@ -78,7 +86,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 		}
 		day := model.PlanDay{
 			Date:     date,
-			Playlist: model.PlanPlaylist{ID: pl.ID, Loop: pl.Loop, Items: []model.PlanItem{}},
+			Playlist: model.PlanPlaylist{ID: pl.ID, Loop: pl.Loop, AdSlots: adSlots, Items: []model.PlanItem{}},
 		}
 		for _, it := range pl.Items {
 			asset := resolve(it.AssetID)
@@ -93,6 +101,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 				CreativeID:     it.CreativeID,
 				PartnerID:      it.PartnerID,
 				ContractSlotID: it.ContractSlotID,
+				SlotPos:        it.SlotPos,
 			}
 			addMedia(asset)
 			if it.Overlay != "" {
@@ -111,7 +120,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 
 	// Экран (spec_8): если у плеера задано разрешение — кладём его в бандл (плеер
 	// построит композицию). Нет плеера/размера → screen остаётся nil (дефолт-режим).
-	if pconf, err := s.GetPlayer(playerID); err == nil && pconf.Width > 0 && pconf.Height > 0 {
+	if pconfErr == nil && pconf.Width > 0 && pconf.Height > 0 {
 		bundle.Screen = &model.PlanScreen{W: pconf.Width, H: pconf.Height, Orientation: pconf.Orientation, Blocks: pconf.Blocks}
 	}
 

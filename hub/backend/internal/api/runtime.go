@@ -34,8 +34,16 @@ type reportBody struct {
 		CurrentCreativeID string `json:"currentCreativeId"`
 	} `json:"playing"`
 	Media struct {
-		Ready int `json:"ready"`
-		Total int `json:"total"`
+		Ready           int     `json:"ready"`
+		Total           int     `json:"total"`
+		BytesReady      int64   `json:"bytesReady"`      // spec_11: байтовый прогресс окна
+		BytesTotal      int64   `json:"bytesTotal"`      //
+		DownloadPercent float64 `json:"downloadPercent"` // байтовый % (инфо; hub пересчитает)
+		NotReady        []struct {
+			SHA     string  `json:"sha"`
+			State   string  `json:"state"`
+			Percent float64 `json:"percent"`
+		} `json:"notReady"` // компактная карта НЕ-готовых ассетов (для модалки)
 	} `json:"media"`
 	Health struct {
 		Online          bool  `json:"online"`
@@ -67,6 +75,13 @@ func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.d.Clock.Now().UTC()
+	// Карта не-готовых ассетов (spec_11) — сырой JSON для модалки; готовые не шлются.
+	detail := ""
+	if len(body.Media.NotReady) > 0 {
+		if b, err := json.Marshal(body.Media.NotReady); err == nil {
+			detail = string(b)
+		}
+	}
 	rt := model.PlayerRuntime{
 		PlayerID:          id,
 		AppliedRevision:   body.Plan.AppliedRevision,
@@ -77,6 +92,9 @@ func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
 		CurrentCreativeID: body.Playing.CurrentCreativeID,
 		MediaReady:        body.Media.Ready,
 		MediaTotal:        body.Media.Total,
+		MediaBytesReady:   body.Media.BytesReady,
+		MediaBytesTotal:   body.Media.BytesTotal,
+		MediaDetail:       detail,
 		DiskFreeBytes:     body.Health.DiskFreeBytes,
 		TransfersActive:   body.Health.TransfersActive,
 		AgentVersion:      body.Agent.Version,
@@ -121,9 +139,10 @@ func (s *server) currentPlanRevision(playerID string) (string, bool) {
 // runtimeView — рантайм плеера + производные поля для дашборда (spec_7.8 §6).
 type runtimeView struct {
 	model.PlayerRuntime
-	Online       bool `json:"online"`       // по свежести репорта
-	AgeSec       int  `json:"ageSec"`       // возраст последнего репорта
-	MediaPercent int  `json:"mediaPercent"` // ready/total, %
+	Online          bool    `json:"online"`          // по свежести репорта
+	AgeSec          int     `json:"ageSec"`          // возраст последнего репорта
+	MediaPercent    int     `json:"mediaPercent"`    // ready/total файлов, %
+	DownloadPercent float64 `json:"downloadPercent"` // байтовый % (spec_11; фолбэк на файловый)
 }
 
 func (s *server) pullOffline() time.Duration {
@@ -139,11 +158,16 @@ func (s *server) toRuntimeView(rt model.PlayerRuntime, now time.Time) runtimeVie
 	if rt.MediaTotal > 0 {
 		pct = rt.MediaReady * 100 / rt.MediaTotal
 	}
+	dl := float64(pct) // нет байтов (старый отчёт) → фолбэк на файловый %
+	if rt.MediaBytesTotal > 0 {
+		dl = float64(int(float64(rt.MediaBytesReady)/float64(rt.MediaBytesTotal)*1000+0.5)) / 10
+	}
 	return runtimeView{
-		PlayerRuntime: rt,
-		Online:        age <= s.pullOffline(),
-		AgeSec:        int(age.Seconds()),
-		MediaPercent:  pct,
+		PlayerRuntime:   rt,
+		Online:          age <= s.pullOffline(),
+		AgeSec:          int(age.Seconds()),
+		MediaPercent:    pct,
+		DownloadPercent: dl,
 	}
 }
 

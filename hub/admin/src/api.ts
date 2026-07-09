@@ -1,4 +1,4 @@
-import type { Asset, Campaign, HubSettings, HubTime, Partner, Player, PlayerOccupancy, PlayerZone, ProvisionBundle, RuntimeView, SyncState, ValidateReport } from "./types";
+import type { Asset, Campaign, HubSettings, HubTime, Partner, Player, PlayerCalendar, PlayerOccupancy, PlayerZone, ProvisionBundle, RuntimeView, SyncState, ValidateReport } from "./types";
 
 /** j<T> — универсальный обработчик fetch-ответа: выбрасывает Error при !ok,
  *  для 204 No Content возвращает undefined, иначе парсит тело как JSON. */
@@ -74,6 +74,7 @@ export const api = {
   // Раздача (push) + рантайм (pull, spec_7.8)
   listSync: () => fetch("/api/sync").then(j<SyncState[]>),
   runtime: () => fetch("/api/runtime").then(j<RuntimeView[]>),
+  playerCalendar: (id: string) => fetch(`/api/players/${enc(id)}/runtime/calendar`).then(j<PlayerCalendar>),
   syncPlayer: (id: string, date?: string) =>
     fetch(`/api/players/${enc(id)}/sync${date ? `?date=${date}` : ""}`, { method: "POST" }).then(j<SyncState>),
   syncAll: (date?: string) =>

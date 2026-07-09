@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ledcast/internal/hubagent"
+	"ledcast/internal/mediasync"
 )
 
 // --- фейковые источники ---
@@ -27,9 +28,19 @@ func (f fakePlan) FetchedAt() string                  { return "2026-07-07T18:30
 func (f fakePlan) Version() string                    { return "dev" }
 func (f fakePlan) Mode() string                       { return "pull" }
 
-type fakeMedia struct{ r, t int }
+type fakeMedia struct {
+	r, t   int
+	status mediasync.WindowStatus
+}
 
 func (f fakeMedia) MediaReady() (int, int) { return f.r, f.t }
+func (f fakeMedia) WindowStatus() mediasync.WindowStatus {
+	ws := f.status
+	if ws.Ready == 0 && ws.Total == 0 {
+		ws.Ready, ws.Total = f.r, f.t // дефолт — из r/t, если статус не задан явно
+	}
+	return ws
+}
 
 type fakePlay struct {
 	date, pl string

@@ -90,7 +90,8 @@ func Router(d Deps) http.Handler {
 			adm.Post("/players/{id}/ping", s.pingPlayer)
 			adm.Get("/players/{id}/playlist", s.playerPlaylist) // собранный дневной ad-плейлист (spec_6 §6)
 			adm.Get("/players/{id}/runtime", s.getPlayerRuntime)
-			adm.Post("/players/{id}/sync", s.syncPlayer) // раздать на плеер (spec_6 §8)
+			adm.Get("/players/{id}/runtime/calendar", s.getPlayerRuntimeCalendar) // модалка: план+статусы слотов (spec_11)
+			adm.Post("/players/{id}/sync", s.syncPlayer)                          // раздать на плеер (spec_6 §8)
 			adm.Get("/players/{id}/sync", s.getSync)
 			// Провижининг pull-плеера: конфиг-бандл (секреты) + ротация токена
 			// (spec_7.9 §3.1/§4.1). requireAdmin — токен обязателен и на GET.

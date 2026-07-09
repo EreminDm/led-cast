@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"ledcast/internal/hubagent"
+	"ledcast/internal/mediasync"
 )
 
 // Report — снапшот состояния плеера (контракт POST /api/players/{id}/report).
@@ -49,8 +50,12 @@ type PlayingInfo struct {
 }
 
 type MediaInfo struct {
-	Ready int `json:"ready"`
-	Total int `json:"total"`
+	Ready           int                     `json:"ready"`
+	Total           int                     `json:"total"`
+	BytesReady      int64                   `json:"bytesReady"`      // spec_11: байтовый прогресс окна
+	BytesTotal      int64                   `json:"bytesTotal"`      //
+	DownloadPercent float64                 `json:"downloadPercent"` // байтовый %
+	NotReady        []mediasync.AssetStatus `json:"notReady,omitempty"`
 }
 
 type HealthInfo struct {
@@ -68,8 +73,12 @@ type PlanSource interface {
 	Mode() string
 }
 
-// MediaSource — готовность медиа (реализует *mediasync.Syncer, 7.5).
-type MediaSource interface{ MediaReady() (ready, total int) }
+// MediaSource — готовность медиа (реализует *mediasync.Syncer, 7.5). WindowStatus
+// добавляет байтовый прогресс + карту не-готовых ассетов (spec_11) для отчёта на hub.
+type MediaSource interface {
+	MediaReady() (ready, total int)
+	WindowStatus() mediasync.WindowStatus
+}
 
 // PlaySource — что играет (реализует *dayrotation.Scheduler, 7.6).
 type PlaySource interface {
@@ -185,8 +194,15 @@ func (r *Reporter) buildReport() Report {
 	}
 	date, plID, items, active := r.cfg.Play.Playing()
 	rep.Playing = PlayingInfo{Date: date, PlaylistID: plID, Items: items, Active: active}
-	ready, total := r.cfg.Media.MediaReady()
-	rep.Media = MediaInfo{Ready: ready, Total: total}
+	ws := r.cfg.Media.WindowStatus()
+	rep.Media = MediaInfo{
+		Ready:           ws.Ready,
+		Total:           ws.Total,
+		BytesReady:      ws.BytesReady,
+		BytesTotal:      ws.BytesTotal,
+		DownloadPercent: pctBytes(ws.BytesReady, ws.BytesTotal),
+		NotReady:        ws.NotReady,
+	}
 	rep.Health = HealthInfo{
 		Online:          true,
 		DiskFreeBytes:   r.cfg.Health.DiskFreeBytes(),
@@ -236,4 +252,12 @@ func short(s string) string {
 		return s[:8]
 	}
 	return s
+}
+
+// pctBytes — байтовый процент готовности окна (0..100, один знак).
+func pctBytes(received, total int64) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(int(float64(received)/float64(total)*1000+0.5)) / 10
 }
