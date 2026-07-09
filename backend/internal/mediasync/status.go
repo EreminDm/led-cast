@@ -54,10 +54,17 @@ func (s *Syncer) WindowStatus() WindowStatus {
 			switch t.Status {
 			case model.TransferFailed:
 				st = "failed"
-			case model.TransferDownloading, model.TransferVerifying, model.TransferIngesting:
-				st = "downloading"
-				pctv = pctOf(t.Received, m.Size)
+			case model.TransferVerifying, model.TransferIngesting:
+				st = "verifying" // байты есть, идёт проверка/ингест
 				ws.BytesReady += minI64(t.Received, m.Size)
+			case model.TransferDownloading:
+				ws.BytesReady += minI64(t.Received, m.Size)
+				if m.Size > 0 && t.Received >= m.Size {
+					st = "verifying" // все байты получены, финализация
+				} else {
+					st = "downloading"
+					pctv = pctOf(t.Received, m.Size)
+				}
 			}
 		}
 		ws.NotReady = append(ws.NotReady, AssetStatus{SHA: m.SHA256, State: st, Percent: pctv})

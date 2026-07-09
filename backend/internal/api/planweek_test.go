@@ -53,8 +53,11 @@ func TestPlaceItemsLeftover(t *testing.T) {
 func TestAssetState(t *testing.T) {
 	ready := func(sha string) bool { return sha == "have" }
 	tx := map[string]model.Transfer{
-		"dl":   {SHA256: "dl", Status: model.TransferDownloading, Received: 50, Size: 100},
-		"fail": {SHA256: "fail", Status: model.TransferFailed},
+		"dl":     {SHA256: "dl", Status: model.TransferDownloading, Received: 50, Size: 100},
+		"dldone": {SHA256: "dldone", Status: model.TransferDownloading, Received: 100, Size: 100},
+		"verif":  {SHA256: "verif", Status: model.TransferVerifying, Received: 100, Size: 100},
+		"ingest": {SHA256: "ingest", Status: model.TransferIngesting, Received: 100, Size: 100},
+		"fail":   {SHA256: "fail", Status: model.TransferFailed},
 	}
 	cases := []struct {
 		sha       string
@@ -63,6 +66,9 @@ func TestAssetState(t *testing.T) {
 	}{
 		{"have", slotReady, 0},
 		{"dl", slotDownloading, 50},
+		{"dldone", slotVerifying, 0}, // все байты, ещё не готов → обработка, не «downloading 100%»
+		{"verif", slotVerifying, 0},
+		{"ingest", slotVerifying, 0},
 		{"fail", slotFailed, 0},
 		{"missing", slotPending, 0},
 	}

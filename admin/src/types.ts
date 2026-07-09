@@ -153,7 +153,7 @@ export interface Status {
 }
 
 // Недельный календарь плана + прогресс загрузки медиа (spec_10).
-export type SlotState = "free" | "ready" | "downloading" | "pending" | "failed";
+export type SlotState = "free" | "ready" | "downloading" | "verifying" | "pending" | "failed";
 export interface PlanWeekOverlay {
   assetSha: string;
   name: string;

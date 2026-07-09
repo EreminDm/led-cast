@@ -215,7 +215,7 @@ export interface RuntimeView {
 
 // Модалка «Раздача» (spec_11 §5.2): недельный план экрана + статусы слотов из
 // отчёта плеера. Зеркало /api/plan/week плеера, собранное на hub.
-export type CalSlotState = "free" | "ready" | "downloading" | "pending" | "failed" | "unknown";
+export type CalSlotState = "free" | "ready" | "downloading" | "verifying" | "pending" | "failed" | "unknown";
 export interface CalContent {
   assetSha: string;
   name: string;

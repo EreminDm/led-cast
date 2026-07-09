@@ -162,6 +162,9 @@ func (s *server) toRuntimeView(rt model.PlayerRuntime, now time.Time) runtimeVie
 	if rt.MediaBytesTotal > 0 {
 		dl = float64(int(float64(rt.MediaBytesReady)/float64(rt.MediaBytesTotal)*1000+0.5)) / 10
 	}
+	if rt.MediaReady < rt.MediaTotal && dl > 99 {
+		dl = 99 // не показываем 100%, пока не всё готово (идёт обработка)
+	}
 	return runtimeView{
 		PlayerRuntime:   rt,
 		Online:          age <= s.pullOffline(),

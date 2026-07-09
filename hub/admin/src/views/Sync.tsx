@@ -330,6 +330,8 @@ function CalSlotBadge({ slot }: { slot: CalSlot }) {
   switch (slot.state) {
     case "ready":
       return <span className="text-[10px] text-emerald-300">готов</span>;
+    case "verifying":
+      return <span className="text-[10px] text-amber-300">обработка…</span>;
     case "pending":
       return <span className="text-[10px] text-white/40">в очереди</span>;
     case "failed":

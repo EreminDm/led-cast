@@ -16,6 +16,7 @@ const (
 	rtcFree        = "free"
 	rtcReady       = "ready"
 	rtcDownloading = "downloading"
+	rtcVerifying   = "verifying" // байты есть, идёт проверка/ингест
 	rtcPending     = "pending"
 	rtcFailed      = "failed"
 	rtcUnknown     = "unknown"
@@ -113,6 +114,9 @@ func (s *server) getPlayerRuntimeCalendar(w http.ResponseWriter, r *http.Request
 		if rt.MediaBytesTotal > 0 {
 			bp = float64(int(float64(rt.MediaBytesReady)/float64(rt.MediaBytesTotal)*1000+0.5)) / 10
 		}
+		if rt.MediaReady < rt.MediaTotal && bp > 99 {
+			bp = 99 // байты почти все, но не всё готово (идёт обработка) — не 100%
+		}
 		resp.Media = rtCalMedia{
 			Ready: rt.MediaReady, Total: rt.MediaTotal,
 			BytesReady: rt.MediaBytesReady, BytesTotal: rt.MediaBytesTotal, Percent: bp,
@@ -191,7 +195,10 @@ func calSlotState(assetSha, overlaySha string, hasRT bool, nr map[string]nrEntry
 func calAssetState(sha string, nr map[string]nrEntry) (string, float64) {
 	if e, bad := nr[sha]; bad {
 		st := e.State
-		if st != rtcDownloading && st != rtcFailed && st != rtcPending {
+		switch st {
+		case rtcDownloading, rtcFailed, rtcPending, rtcVerifying:
+			// известное состояние из отчёта
+		default:
 			st = rtcPending
 		}
 		return st, e.Percent
@@ -200,7 +207,7 @@ func calAssetState(sha string, nr map[string]nrEntry) (string, float64) {
 }
 
 func worseSlot(aState string, aPct float64, bState string, bPct float64) (string, float64) {
-	rank := map[string]int{rtcReady: 0, rtcDownloading: 1, rtcPending: 2, rtcFailed: 3}
+	rank := map[string]int{rtcReady: 0, rtcVerifying: 1, rtcDownloading: 2, rtcPending: 3, rtcFailed: 4}
 	if rank[bState] > rank[aState] {
 		return bState, bPct
 	}

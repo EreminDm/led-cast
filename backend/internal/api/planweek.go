@@ -17,7 +17,8 @@ import (
 const (
 	slotFree        = "free"        // позиция без слота
 	slotReady       = "ready"       // ассеты скачаны и в медиатеке
-	slotDownloading = "downloading" // идёт передача (проценты)
+	slotDownloading = "downloading" // идёт докачка байтов (проценты)
+	slotVerifying   = "verifying"   // байты получены, идёт проверка sha/ингест (ffmpeg)
 	slotPending     = "pending"     // нужен, но не готов и передачи нет (очередь)
 	slotFailed      = "failed"      // передача упала (ретраится бэкоффом)
 )
@@ -130,6 +131,9 @@ func (s *server) getPlanWeek(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	mediaAgg.Percent = pct(mediaAgg.BytesReady, mediaAgg.BytesTotal)
+	if mediaAgg.Ready < mediaAgg.Total && mediaAgg.Percent > 99 {
+		mediaAgg.Percent = 99 // байты почти все, но не всё готово (идёт обработка) — не 100%
+	}
 	resp.Media = mediaAgg
 
 	for _, d := range plan.Days {
@@ -208,7 +212,12 @@ func assetState(sha string, isReady func(string) bool, tx map[string]model.Trans
 		switch t.Status {
 		case model.TransferFailed:
 			return slotFailed, 0
-		case model.TransferDownloading, model.TransferVerifying, model.TransferIngesting:
+		case model.TransferVerifying, model.TransferIngesting:
+			return slotVerifying, 0 // байты есть, идёт проверка/ингест — не «downloading 100%»
+		case model.TransferDownloading:
+			if t.Size > 0 && t.Received >= t.Size {
+				return slotVerifying, 0 // все байты получены, финализация
+			}
 			return slotDownloading, pct(t.Received, t.Size)
 		}
 	}
@@ -218,7 +227,7 @@ func assetState(sha string, isReady func(string) bool, tx map[string]model.Trans
 // worseState выбирает «худшее» состояние пары (для слота с оверлеем): failed >
 // pending > downloading > ready. Процент — от загружающегося.
 func worseState(aState string, aPct float64, bState string, bPct float64) (string, float64) {
-	rank := map[string]int{slotReady: 0, slotDownloading: 1, slotPending: 2, slotFailed: 3}
+	rank := map[string]int{slotReady: 0, slotVerifying: 1, slotDownloading: 2, slotPending: 3, slotFailed: 4}
 	if rank[bState] > rank[aState] {
 		aState, aPct = bState, bPct
 	}

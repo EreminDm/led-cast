@@ -47,9 +47,10 @@ func TestParseNotReady(t *testing.T) {
 // карте не-готовых, иначе состояние из карты; оверлей учитывается как худший.
 func TestCalSlotState(t *testing.T) {
 	nr := map[string]nrEntry{
-		"dl":   {State: "downloading", Percent: 40},
-		"fail": {State: "failed"},
-		"ov":   {State: "downloading", Percent: 30},
+		"dl":    {State: "downloading", Percent: 40},
+		"verif": {State: "verifying"},
+		"fail":  {State: "failed"},
+		"ov":    {State: "downloading", Percent: 30},
 	}
 	cases := []struct {
 		name       string
@@ -61,6 +62,7 @@ func TestCalSlotState(t *testing.T) {
 		{"no report", "have", "", false, rtcUnknown, 0},
 		{"ready (not in map)", "have", "", true, rtcReady, 0},
 		{"downloading", "dl", "", true, rtcDownloading, 40},
+		{"verifying", "verif", "", true, rtcVerifying, 0},
 		{"failed", "fail", "", true, rtcFailed, 0},
 		{"overlay worse", "have", "ov", true, rtcDownloading, 30}, // основной ready, оверлей качается
 		{"main failed beats overlay", "fail", "ov", true, rtcFailed, 0},
