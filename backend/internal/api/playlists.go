@@ -130,6 +130,11 @@ func (s *server) persistPlaylist(w http.ResponseWriter, pl model.Playlist, allow
 
 // withReadiness проставляет вычисляемые поля ready/missingAssets (spec_2 §3).
 func (s *server) withReadiness(pl model.Playlist) model.Playlist {
+	// nil-слайс маршалится в JSON null, а админка ждёт массив (p.items.length) —
+	// пустой плейлист (напр. сид pl-ad) иначе роняет UI. Нормализуем nil → [].
+	if pl.Items == nil {
+		pl.Items = []model.PlaylistItem{}
+	}
 	missing, err := s.d.Store.MissingAssets(pl)
 	if err != nil {
 		missing = nil // при ошибке БД считаем неизвестным; не валим список
