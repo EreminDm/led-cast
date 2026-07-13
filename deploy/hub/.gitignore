@@ -1,0 +1,9 @@
+# Секреты и локальные артефакты деплоя hub (spec_12) — НЕ коммитить.
+.env
+backups/
+
+# NATS: creds и сгенерированный resolver + приватные ключи/стор nsc.
+nats/hub.creds
+nats/player.creds
+nats/resolver.conf
+nats/nsc/

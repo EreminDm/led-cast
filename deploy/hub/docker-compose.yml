@@ -1,0 +1,68 @@
+# ledcast hub — публичная раздача pull-плеерам (spec_12). Стек: hub + nats + caddy.
+#
+#   cd deploy/hub
+#   sudo make bootstrap      # docker + compose + swap + firewall (голый Ubuntu, 1 раз)
+#   make secrets             # .env (случайные токены) + NATS creds (nsc)
+#   make up                  # собрать образ и поднять
+#
+# Состояние (hub.db + медиатека) — в томе hub-data, переживает рестарты.
+# Имя проекта фиксировано (name:) → предсказуемые имена томов для backup.sh.
+name: ledcast-hub
+
+services:
+  # ── NATS-брокер nudge (spec_7.3). Порт 4222 ПУБЛИЧНЫЙ — плееры подключаются
+  #    из интернета. Auth: децентрализованный JWT (resolver.conf от `make secrets`).
+  nats:
+    image: nats:2.10-alpine
+    container_name: ledcast-nats
+    restart: unless-stopped
+    command: ["--config", "/etc/nats/nats.conf"]
+    volumes:
+      - ./nats.conf:/etc/nats/nats.conf:ro
+      - ./nats/resolver.conf:/etc/nats/resolver.conf:ro
+    ports:
+      - "4222:4222" # публичный: nats://ledcast.kz:4222
+      # 8222 (мониторинг) наружу НЕ публикуем.
+
+  # ── hub (spec_6): admin (/admin) + /api + /media. Наружу не торчит — фронтит Caddy.
+  hub:
+    build:
+      context: ../.. # корень репо (нужны hub/admin + hub/backend)
+      dockerfile: deploy/hub/Dockerfile
+    image: ledcast-hub:latest
+    container_name: ledcast-hub
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Внутренняя связь hub → брокер (имя сервиса в compose-сети).
+      - LEDCAST_NATS_URL=nats://nats:4222
+      - LEDCAST_NATS_CREDS=/data/nats/hub.creds
+    volumes:
+      - hub-data:/data
+      - ./nats/hub.creds:/data/nats/hub.creds:ro
+    depends_on:
+      - nats
+    stop_grace_period: 15s
+
+  # ── Caddy: реверс-прокси. Сейчас HTTP :80; TLS — фаза 2 (см. Caddyfile).
+  caddy:
+    image: caddy:2-alpine
+    container_name: ledcast-caddy
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443" # задел под TLS-фазу 2
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - hub
+
+volumes:
+  hub-data:
+  caddy-data:
+  caddy-config:

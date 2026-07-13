@@ -44,3 +44,6 @@ deploy/docker/.env
 # os / editor
 .DS_Store
 *.log
+
+# other
+server.ssh.config

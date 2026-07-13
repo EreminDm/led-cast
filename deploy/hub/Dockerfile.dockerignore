@@ -1,0 +1,35 @@
+# Ignore-файл сборки образа hub (BuildKit берёт <Dockerfile>.dockerignore рядом с
+# Dockerfile ВМЕСТО корневого .dockerignore). Нужен потому, что корневой исключает
+# hub/ целиком (он для образа плеера) — а образу hub как раз нужны hub/admin +
+# hub/backend. Пути — относительно контекста сборки (корень репо).
+#
+# Оставляем в контексте: hub/admin, hub/backend, deploy/hub/entrypoint.sh.
+# Всё тяжёлое/ненужное — вон.
+
+.git
+.gitignore
+.DS_Store
+**/node_modules
+**/dist
+bin/
+
+# Локальные данные/логи и рантайм-медиатека hub (в образ не нужны).
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.log
+media/
+hub/backend/hub-media/
+
+# Плеерные компоненты в образ hub не входят.
+renderer/
+admin/
+backend/
+
+# Не влияет на сборку hub.
+specs/
+docs/
+scripts/
+deploy/docker/
+deploy/windows/
+deploy/systemd/
