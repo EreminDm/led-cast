@@ -5,10 +5,11 @@ Wants=ledcast-backend.service
 
 [Service]
 Type=simple
-# Должен иметь право systemctl restart ledcast-kiosk (root или polkit-правило).
+# Киоск поднимается автологином на tty1, поэтому «перезапуск киоска» = рестарт
+# getty@tty1 (сервис под root — systemctl restart делает напрямую).
 ExecStart=/opt/ledcast/deploy/watchdog.sh
 Environment=THRESHOLD=30
-Environment=UNIT=ledcast-kiosk.service
+Environment=UNIT=getty@tty1.service
 Restart=always
 RestartSec=5
 

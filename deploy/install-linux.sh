@@ -17,10 +17,11 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # корень репо
 
 # ── Удаление ────────────────────────────────────────────────────────────────
 if [ "${1:-}" = "--uninstall" ]; then
-  systemctl disable --now ledcast-kiosk.service ledcast-watchdog.service ledcast-backend.service 2>/dev/null || true
+  systemctl disable --now ledcast-watchdog.service ledcast-backend.service 2>/dev/null || true
   rm -f /etc/systemd/system/ledcast-*.service
   rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf
   rm -f /etc/default/ledcast
+  rm -f /etc/chromium/policies/managed/ledcast.json /etc/chromium-browser/policies/managed/ledcast.json
   systemctl daemon-reload
   echo "ledcast удалён (данные в $DATA сохранены). Перезагрузи ПК."
   exit 0
@@ -40,6 +41,15 @@ apt-get update -qq
 apt-get install -y cage ffmpeg curl python3 >/dev/null
 apt-get install -y chromium >/dev/null 2>&1 || apt-get install -y chromium-browser >/dev/null
 CHROME_BIN="$(command -v chromium || command -v chromium-browser || echo chromium)"
+
+echo "==> Политика Chromium (без бара Google Translate в киоске)"
+# --disable-features=Translate на части сборок бар не глушит; enterprise-политика
+# TranslateEnabled=false — надёжно. Кладём в оба возможных каталога (пакет chromium
+# и chromium-browser); лишний каталог безвреден.
+for d in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
+  install -d -m 0755 "$d"
+  printf '{ "TranslateEnabled": false }\n' > "$d/ledcast.json"
+done
 
 echo "==> Пользователь и каталоги"
 id "$USER_NAME" &>/dev/null || useradd --system --create-home --home-dir "$DATA" --shell /bin/bash "$USER_NAME"

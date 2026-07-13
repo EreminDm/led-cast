@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Watchdog (§11): следит за heartbeat рендерера через GET /api/status.
-# Если последний heartbeat старше THRESHOLD секунд — перезапускает kiosk-юнит.
+# Если последний heartbeat старше THRESHOLD секунд — перезапускает киоск.
+# Киоск поднимается автологином на tty1, поэтому UNIT по умолчанию = getty@tty1:
+# его рестарт убивает cage+chromium, а автологин запускает kiosk-start.sh заново.
 set -uo pipefail
 
 URL="${LEDCAST_URL:-http://localhost:8080/api/status}"
 THRESHOLD="${THRESHOLD:-30}"          # секунд без heartbeat до рестарта
-UNIT="${UNIT:-ledcast-kiosk.service}"
+UNIT="${UNIT:-getty@tty1.service}"
 POLL="${POLL:-5}"
 
 echo "watchdog: url=$URL threshold=${THRESHOLD}s unit=$UNIT"

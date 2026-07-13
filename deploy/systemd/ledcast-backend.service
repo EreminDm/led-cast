@@ -1,6 +1,6 @@
 [Unit]
 Description=ledcast backend (API + WS + статика)
-After=network.target
+After=network.target network-online.target
 Wants=network-online.target
 
 [Service]
@@ -9,6 +9,10 @@ User=ledcast
 Group=ledcast
 # ffmpeg/ffprobe должны быть в PATH (см. deploy/README).
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Конфиг подключения к hub (URL/токен/NATS/creds) + identity плеера, если ПК
+# ставился оффлайн-бандлом (INSTALL.sh кладёт /etc/ledcast/hub.env). Ведущий '-'
+# => сервис не падает, когда файла нет (обычная установка без бандла).
+EnvironmentFile=-/etc/ledcast/hub.env
 # Удалённое управление: токен на мутации (spec_2) — раскомментировать для прода:
 #   Environment=LEDCAST_API_TOKEN=change-me
 # Удалённая загрузка медиа pull из LAN (spec_3): добавить --transfer-allow-private,
