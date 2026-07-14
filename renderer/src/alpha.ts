@@ -80,10 +80,15 @@ export class AlphaRenderer {
       const v = document.createElement("video");
       v.src = inst.url;
       v.muted = true;
-      v.loop = true;
+      // Альфа привязана к слоту (spec_13 §6.5): проигрывается ОДИН раз, без зацикливания;
+      // по концу ПЛАВНО ИСЧЕЗАЕТ (opacity→0), а не замирает на кадре — дальше слот
+      // играет только базой. Перезапуск с нуля происходит сам при повторе слота по
+      // плейлисту (на каждую активацию строится свежий элемент).
+      v.loop = false;
       v.autoplay = true;
       v.playsInline = true;
-      v.style.cssText = `width:100%;height:100%;object-fit:${fit};display:block;`;
+      v.style.cssText = `width:100%;height:100%;object-fit:${fit};display:block;transition:opacity 400ms ease;`;
+      v.addEventListener("ended", () => { v.style.opacity = "0"; });
       v.play().catch(() => {});
       return v;
     }
