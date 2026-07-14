@@ -399,6 +399,15 @@ type CampaignTarget struct {
 	Date     string `json:"date,omitempty"` // YYYY-MM-DD; "" = весь период (только в запросах)
 }
 
+// CompiledAlpha — альфа-слой скомпилированного слота (spec_13 §8): расположение,
+// геометрия и версии по hub asset ID (порядок = ротация §5). Только local-слои —
+// api-слои (spec_13 §7) компилятор пропускает.
+type CompiledAlpha struct {
+	Placement string   `json:"placement"`         // fullscreen | adzone | regions
+	Regions   []Quad   `json:"regions,omitempty"` // при placement=regions: ≥1 фигура (px панели)
+	Versions  []string `json:"versions"`          // hub asset IDs; порядок = ротация
+}
+
 // CompiledItem — один слот собранного дневного плейлиста (spec_6 §6). Поля
 // assetId..contractSlotId совпадают с JSON `PlaylistItem` плеера (spec_2); поля
 // ниже (slotPos, campaign*, partnerName) — контекст hub для превью, плееру не шлём.
@@ -411,6 +420,12 @@ type CompiledItem struct {
 	CreativeID     string `json:"creativeId"`
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
+
+	// v2 (spec_13 §8): версии базового ролика (hub asset IDs, порядок = ротация) и
+	// альфа-слои (local; api пропущены). Поля assetId/overlay выше — зеркало
+	// Base[0]/Alpha[0] для push-пути (spec_2) и фолбэка (§8.3); в v2-полях источник истины.
+	BaseVersions []string        `json:"baseVersions,omitempty"`
+	Alpha        []CompiledAlpha `json:"alpha,omitempty"`
 
 	SlotPos      int    `json:"slotPos"`
 	CampaignID   string `json:"campaignId"`
@@ -500,6 +515,14 @@ type PlanPlaylist struct {
 	Items   []PlanItem `json:"items"`
 }
 
+// PlanAlpha — альфа-слой слота в бандле (spec_13 §8.1): расположение, геометрия и
+// версии по sha256 (порядок = ротация §5). api-слои сюда не попадают (§7).
+type PlanAlpha struct {
+	Placement string   `json:"placement"`         // fullscreen | adzone | regions
+	Regions   []Quad   `json:"regions,omitempty"` // при placement=regions: ≥1 фигура (px панели)
+	Versions  []string `json:"versions"`          // sha256; порядок = ротация
+}
+
 // PlanItem — слот бандла (spec_7.2 §4.1.2): медиа по sha256; атрибуция
 // creativeId/partnerId/contractSlotId сохранена. slotPos — позиция контракт-слота
 // в дне (spec_10, для сетки «занят/свободен»); campaign* в план не уходят.
@@ -513,6 +536,12 @@ type PlanItem struct {
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
 	SlotPos        int    `json:"slotPos"` // позиция слота в дне 1..adSlots (spec_10)
+
+	// v2 (spec_13 §8.1): версии базы по sha (порядок = ротация) и альфа-слои.
+	// assetSha/overlaySha/overlayTarget выше — зеркало Base[0]/Alpha[0] для фолбэка
+	// плеера без v2 (§8.3); хаб перестанет их слать после выката плеера v2 (§13).
+	BaseVersions []string    `json:"baseVersions,omitempty"`
+	Alpha        []PlanAlpha `json:"alpha,omitempty"`
 }
 
 // PlayerRuntime — последний снапшот-репорт pull-плеера (spec_7.8, приём 7.7).

@@ -67,6 +67,18 @@ func TestCompileBundleShapeAndDedup(t *testing.T) {
 	if d0.Items[0].ContractSlotID != "K-1" || d0.Items[1].PartnerID != "fanta" {
 		t.Fatalf("attribution lost: %+v %+v", d0.Items[0], d0.Items[1])
 	}
+	// v2-контракт (spec_13 §8.1): версии базы по sha + альфа-слои. Pepsi — одна
+	// версия без альфы; Fanta — база + один local-слой placement=adzone.
+	if len(d0.Items[0].BaseVersions) != 1 || d0.Items[0].BaseVersions[0] != "sha-a1" || len(d0.Items[0].Alpha) != 0 {
+		t.Fatalf("item0 v2: base=%v alpha=%+v", d0.Items[0].BaseVersions, d0.Items[0].Alpha)
+	}
+	if len(d0.Items[1].BaseVersions) != 1 || d0.Items[1].BaseVersions[0] != "sha-a2" {
+		t.Fatalf("item1 v2 base: %v", d0.Items[1].BaseVersions)
+	}
+	if len(d0.Items[1].Alpha) != 1 || d0.Items[1].Alpha[0].Placement != "adzone" ||
+		len(d0.Items[1].Alpha[0].Versions) != 1 || d0.Items[1].Alpha[0].Versions[0] != "sha-ov" {
+		t.Fatalf("item1 v2 alpha: %+v", d0.Items[1].Alpha)
+	}
 	// Манифест: 3 уникальных медиа за весь горизонт (a1 встречается в каждом дне,
 	// но дедуплицируется), отсортированы по sha, без url (base пуст).
 	if len(b.Media) != 3 {
@@ -83,6 +95,76 @@ func TestCompileBundleShapeAndDedup(t *testing.T) {
 		if m.SHA256 == "sha-a1" && (m.Size != 100 || m.Path != "lib/a1.mp4" || m.Kind != "video") {
 			t.Fatalf("a1 media meta: %+v", m)
 		}
+	}
+	if b.Revision == "" {
+		t.Fatal("revision empty")
+	}
+}
+
+// TestCompileBundleV2VersionsAndAlpha — креатив v2 (spec_13 §8): несколько версий
+// базы + альфа-слои (fullscreen + regions + api). Проверяет: (1) версии/слои НЕ
+// плодят слоты (один слот на позицию, §12); (2) baseVersions/alpha по sha в
+// порядке ротации; (3) api-слой пропущен (§7); (4) все sha в манифесте; (5)
+// legacy-зеркало для фолбэка (§8.3).
+func TestCompileBundleV2VersionsAndAlpha(t *testing.T) {
+	st := openTemp(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.SavePlayer(model.Player{ID: "p6", Name: "p6", Mode: model.PlayerModePull, AdSlots: 12, Width: 1080, Height: 1920}))
+	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(st.SaveAsset(model.Asset{ID: "a1", PartnerID: "kro", Kind: "video", Name: "ru.mp4", Path: "lib/ru.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8, Width: 1080, Height: 1920}))
+	must(st.SaveAsset(model.Asset{ID: "a3", PartnerID: "kro", Kind: "video", Name: "kz.mp4", Path: "lib/kz.mp4", SHA256: "sha-a3", Size: 120, DurSec: 10, Width: 1080, Height: 1920}))
+	must(st.SaveAsset(model.Asset{ID: "ov", PartnerID: "kro", Kind: "alpha_video", Name: "fx.webm", Path: "lib/fx.webm", SHA256: "sha-ov", Size: 40, DurSec: 8}))
+	must(st.SaveAsset(model.Asset{ID: "a4", PartnerID: "kro", Kind: "alpha_video", Name: "badge.webm", Path: "lib/badge.webm", SHA256: "sha-a4", Size: 30, DurSec: 6}))
+
+	quad := model.Quad{TL: model.Point{X: 80, Y: 120}, TR: model.Point{X: 520, Y: 90}, BR: model.Point{X: 540, Y: 760}, BL: model.Point{X: 60, Y: 800}}
+	must(st.SaveCampaign(model.Campaign{
+		ID: "cv", Name: "Kro multi", PartnerID: "kro", ContractSlotID: "K-9",
+		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
+		Creative: &model.Creative{
+			Fit:  "cover",
+			Base: []model.CreativeVersion{{AssetID: "a1", Label: "RU"}, {AssetID: "a3", Label: "KZ"}},
+			Alpha: []model.AlphaLayer{
+				{ID: "L0", Placement: model.AlphaFullscreen, Source: model.AlphaSourceLocal, Versions: []model.CreativeVersion{{AssetID: "ov"}}},
+				{ID: "L1", Placement: model.AlphaRegions, Source: model.AlphaSourceLocal, Regions: []model.Quad{quad}, Versions: []model.CreativeVersion{{AssetID: "a4"}}},
+				{ID: "L2", Placement: model.AlphaRegions, Source: model.AlphaSourceAPI, Regions: []model.Quad{quad}, APIURL: "https://x/api"},
+			},
+		},
+		Targets: []model.CampaignTarget{{PlayerID: "p6", SlotPos: 3}},
+	}))
+
+	b, err := st.CompileBundle("p6", "2026-07-15", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Days) != 1 || len(b.Days[0].Playlist.Items) != 1 {
+		t.Fatalf("версии/слои не должны плодить слоты — один слот на позицию: %+v", b.Days)
+	}
+	it := b.Days[0].Playlist.Items[0]
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "sha-a1" || it.BaseVersions[1] != "sha-a3" {
+		t.Fatalf("baseVersions (порядок ротации): %v", it.BaseVersions)
+	}
+	if len(it.Alpha) != 2 {
+		t.Fatalf("want 2 alpha layers (api-слой пропущен), got %d: %+v", len(it.Alpha), it.Alpha)
+	}
+	if it.Alpha[0].Placement != "fullscreen" || len(it.Alpha[0].Versions) != 1 || it.Alpha[0].Versions[0] != "sha-ov" {
+		t.Fatalf("alpha0 fullscreen: %+v", it.Alpha[0])
+	}
+	if it.Alpha[1].Placement != "regions" || len(it.Alpha[1].Regions) != 1 || it.Alpha[1].Regions[0] != quad ||
+		len(it.Alpha[1].Versions) != 1 || it.Alpha[1].Versions[0] != "sha-a4" {
+		t.Fatalf("alpha1 regions: %+v", it.Alpha[1])
+	}
+	// Legacy-зеркало (§8.3): первая базовая версия + первый local-слой (fullscreen).
+	if it.AssetSha != "sha-a1" || it.OverlaySha != "sha-ov" || it.OverlayTarget != "fullscreen" {
+		t.Fatalf("legacy mirror: assetSha=%q overlaySha=%q target=%q", it.AssetSha, it.OverlaySha, it.OverlayTarget)
+	}
+	// Манифест: все 4 версии (2 базы + 2 local-альфы), api-файл не качаем.
+	if len(b.Media) != 4 {
+		t.Fatalf("manifest want 4 (все версии), got %d: %+v", len(b.Media), b.Media)
 	}
 	if b.Revision == "" {
 		t.Fatal("revision empty")

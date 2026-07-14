@@ -54,6 +54,18 @@ func TestCompilePlaylistOrderOverlayAndDate(t *testing.T) {
 	if i0.ContractSlotID != "K-1" || i1.ContractSlotID != "K-2" {
 		t.Fatalf("attribution contract slot mismatch: %q %q", i0.ContractSlotID, i1.ContractSlotID)
 	}
+	// v2-раскладка (spec_13 §8): legacy standard → одна базовая версия, без альфы;
+	// alpha_overlay → база + один local-слой placement=adzone (наследие overlay).
+	if len(i0.BaseVersions) != 1 || i0.BaseVersions[0] != "a1" || len(i0.Alpha) != 0 {
+		t.Fatalf("item#1 v2 (pepsi standard): base=%v alpha=%+v", i0.BaseVersions, i0.Alpha)
+	}
+	if len(i1.BaseVersions) != 1 || i1.BaseVersions[0] != "a2" {
+		t.Fatalf("item#2 v2 base wrong: %v", i1.BaseVersions)
+	}
+	if len(i1.Alpha) != 1 || i1.Alpha[0].Placement != "adzone" ||
+		len(i1.Alpha[0].Versions) != 1 || i1.Alpha[0].Versions[0] != "ov" {
+		t.Fatalf("item#2 v2 alpha wrong: %+v", i1.Alpha)
+	}
 
 	// 5 июля — только Pepsi (Fanta ещё не началась).
 	early, _ := st.CompilePlaylist("p5", "2026-07-05")

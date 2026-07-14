@@ -78,6 +78,44 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 		bundle.Media = append(bundle.Media, m)
 	}
 
+	// resolveShas переводит hub asset IDs версий в sha256 (порядок ротации §5) и
+	// добавляет их в манифест окна (spec_13 §8.2); отсутствующие в медиатеке пропускает.
+	resolveShas := func(hubIDs []string) []string {
+		if len(hubIDs) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(hubIDs))
+		for _, id := range hubIDs {
+			if a := resolve(id); a != nil && a.SHA256 != "" {
+				out = append(out, a.SHA256)
+				addMedia(a)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	// resolveAlpha переводит скомпилированные альфа-слои в контент-адресные
+	// (версии по sha); слои без единой доступной версии выпадают (spec_13 §9.5).
+	resolveAlpha := func(layers []model.CompiledAlpha) []model.PlanAlpha {
+		if len(layers) == 0 {
+			return nil
+		}
+		out := make([]model.PlanAlpha, 0, len(layers))
+		for _, l := range layers {
+			shas := resolveShas(l.Versions)
+			if len(shas) == 0 {
+				continue
+			}
+			out = append(out, model.PlanAlpha{Placement: l.Placement, Regions: l.Regions, Versions: shas})
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+
 	for i := 0; i < horizonDays; i++ {
 		date := start.AddDate(0, 0, i).Format("2006-01-02")
 		pl, err := s.CompilePlaylist(playerID, date)
@@ -110,6 +148,10 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 					addMedia(ov)
 				}
 			}
+			// v2 (spec_13 §8): версии базы + альфа-слои по sha; все sha уходят в
+			// манифест окна (§8.2). Legacy assetSha/overlaySha выше — зеркало (§8.3).
+			pi.BaseVersions = resolveShas(it.BaseVersions)
+			pi.Alpha = resolveAlpha(it.Alpha)
 			day.Playlist.Items = append(day.Playlist.Items, pi)
 		}
 		bundle.Days = append(bundle.Days, day)

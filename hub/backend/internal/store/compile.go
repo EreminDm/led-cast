@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+
 	"ledcasthub/internal/model"
 )
 
@@ -23,7 +25,7 @@ func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, 
 		       COALESCE(cr.id,''), COALESCE(cr.kind,''), COALESCE(cr.asset_id,''),
 		       COALESCE(cr.overlay_asset_id,''),
 		       CASE WHEN COALESCE(cr.dur_sec,0) > 0 THEN cr.dur_sec ELSE COALESCE(a.dur_sec,0) END,
-		       COALESCE(cr.fit,'cover')
+		       COALESCE(cr.fit,'cover'), COALESCE(cr.base_json,''), COALESCE(cr.alpha_json,'')
 		FROM campaign_targets t
 		JOIN campaigns c ON c.id = t.campaign_id
 		LEFT JOIN partners p ON p.id = c.partner_id
@@ -38,19 +40,40 @@ func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, 
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			it                                          model.CompiledItem
-			kind, overlayAsset                          string
-			partnerName                                 string
+			it                                            model.CompiledItem
+			kind, overlayAsset, baseJSON, alphaJSON       string
+			partnerName                                   string
 			campaignID, campaignName, partnerID, contract string
 		)
 		if err := rows.Scan(&it.SlotPos, &campaignID, &campaignName, &partnerID, &partnerName, &contract,
-			&it.CreativeID, &kind, &it.AssetID, &overlayAsset, &it.DurSec, &it.Fit); err != nil {
+			&it.CreativeID, &kind, &it.AssetID, &overlayAsset, &it.DurSec, &it.Fit, &baseJSON, &alphaJSON); err != nil {
 			return pl, err
 		}
 		if it.AssetID == "" {
 			continue // кампания без креатива — нечего играть
 		}
+		// Legacy-поля (зеркало Base[0]/Alpha[0]) — для push-пути и фолбэка (§8.3).
 		it.Overlay, it.OverlayTarget = overlayFor(model.CreativeKind(kind), overlayAsset)
+		// v2 (spec_13 §8): восстанавливаем креатив из JSON-колонок и раскладываем в
+		// версии базы + альфа-слои. Legacy-строка (base_json пуст) → синтез из
+		// legacy-полей через NormalizeCreative (§13).
+		cr := model.Creative{
+			ID: it.CreativeID, Kind: model.CreativeKind(kind),
+			AssetID: it.AssetID, OverlayAssetID: overlayAsset,
+		}
+		if baseJSON != "" {
+			if err := json.Unmarshal([]byte(baseJSON), &cr.Base); err != nil {
+				return pl, err
+			}
+		}
+		if alphaJSON != "" {
+			if err := json.Unmarshal([]byte(alphaJSON), &cr.Alpha); err != nil {
+				return pl, err
+			}
+		}
+		model.NormalizeCreative(&cr)
+		it.BaseVersions = versionAssetIDs(cr.Base)
+		it.Alpha = compiledAlphaLayers(cr.Alpha)
 		it.PartnerID = partnerID
 		it.ContractSlotID = contract
 		it.CampaignID = campaignID
@@ -59,6 +82,44 @@ func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, 
 		pl.Items = append(pl.Items, it)
 	}
 	return pl, rows.Err()
+}
+
+// versionAssetIDs выбирает непустые assetId версий в порядке ротации (spec_13 §5).
+func versionAssetIDs(vs []model.CreativeVersion) []string {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(vs))
+	for _, v := range vs {
+		if v.AssetID != "" {
+			out = append(out, v.AssetID)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// compiledAlphaLayers раскладывает альфа-слои креатива в скомпилированные слои
+// (spec_13 §8): только local-слои с ≥1 версией; api-слои (§7) и пустые пропускаются.
+func compiledAlphaLayers(layers []model.AlphaLayer) []model.CompiledAlpha {
+	var out []model.CompiledAlpha
+	for _, l := range layers {
+		if l.Source != model.AlphaSourceLocal {
+			continue // api-слой — в план не попадает (spec_13 §7)
+		}
+		ids := versionAssetIDs(l.Versions)
+		if len(ids) == 0 {
+			continue
+		}
+		out = append(out, model.CompiledAlpha{
+			Placement: string(l.Placement),
+			Regions:   l.Regions,
+			Versions:  ids,
+		})
+	}
+	return out
 }
 
 // overlayFor маппит тип креатива в overlay-поля слота (spec_6 §4.3).
