@@ -604,7 +604,7 @@ function CampaignForm({
       <div className="border-t border-white/10 pt-2 space-y-2">
         <div className="label">3. Параметры</div>
         <Field label="Название">
-          <input className="input" value={c.name} placeholder="Pepsi лето" onChange={(e) => set({ name: e.target.value })} />
+          <input className="input" value={c.name} placeholder="Летняя кампания" onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <Field label="Контракт №">
           <input className="input" value={c.contractSlotId} placeholder="K-100" onChange={(e) => set({ contractSlotId: e.target.value })} />

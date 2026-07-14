@@ -234,10 +234,10 @@ function CreatePartner({ onCreate }: { onCreate: (p: Partner) => void }) {
       <h2 className="text-sm font-semibold text-white/70 mb-2">Создать партнёра</h2>
       <div className="flex gap-2 items-end">
         <Field label="id">
-          <input className="input font-mono" placeholder="pepsi" value={id} onChange={(e) => setId(e.target.value.trim())} />
+          <input className="input font-mono" placeholder="partner-01" value={id} onChange={(e) => setId(e.target.value.trim())} />
         </Field>
         <Field label="Название">
-          <input className="input" placeholder="Pepsi" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="input" placeholder="Название партнёра" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <button
           className="btn-sky whitespace-nowrap"

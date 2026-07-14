@@ -42,15 +42,15 @@ const BLANK: Player = {
   id: "",
   name: "",
   city: "",
-  mode: "push",
+  mode: "pull",
   baseUrl: "",
   apiToken: "",
   adZoneId: "",
-  adSlots: 14,
+  adSlots: 12,
   width: 0,
   height: 0,
   orientation: "",
-  blocks: autoBlocks(["ad", "info", "social"]),
+  blocks: autoBlocks(["ad"]),
   status: "unknown",
 };
 
@@ -370,7 +370,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
               value={p.id}
               disabled={!isNew}
               placeholder="p5"
-              onChange={(e) => set({ id: e.target.value.replace(/[^A-Za-z0-9_-]/g, "") })}
+              onChange={(e) => set({ id: e.target.value.replace(/[^A-Za-z0-9-]/g, "") })}
             />
             {isNew && (
               <button type="button" className="btn-ghost whitespace-nowrap" disabled={genBusy} onClick={genId}>
@@ -380,7 +380,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
           </div>
           {isNew && isPull && !idValid && (
             <p className="text-[11px] text-amber-400/80 mt-1">
-              id для pull: только A–Z, 0–9, «-», «_» (subject NATS)
+              id для pull: только A–Z, 0–9 и «-» (subject NATS)
             </p>
           )}
         </Field>
@@ -411,16 +411,20 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
           </div>
           <p className="text-[11px] text-white/30 mt-1">
             {(p.mode ?? "push") === "pull"
-              ? "Экран сам забирает план и медиа; Base URL необязателен."
+              ? "Экран сам забирает план и медиа с hub."
               : "Hub сам раскатывает плейлист на экран по Base URL."}
           </p>
         </Field>
-        <Field label={(p.mode ?? "push") === "pull" ? "Base URL (необязателен)" : "Base URL"}>
-          <input className="input font-mono" value={p.baseUrl} placeholder="http://10.0.0.5:8080" onChange={(e) => set({ baseUrl: e.target.value.trim() })} />
-        </Field>
-        <Field label="API-токен экрана">
-          <input className="input font-mono" value={p.apiToken ?? ""} placeholder="(если задан на экране)" onChange={(e) => set({ apiToken: e.target.value })} />
-        </Field>
+        {!isPull && (
+          <>
+            <Field label="Base URL">
+              <input className="input font-mono" value={p.baseUrl} placeholder="http://10.0.0.5:8080" onChange={(e) => set({ baseUrl: e.target.value.trim() })} />
+            </Field>
+            <Field label="API-токен экрана">
+              <input className="input font-mono" value={p.apiToken ?? ""} placeholder="(если задан на экране)" onChange={(e) => set({ apiToken: e.target.value })} />
+            </Field>
+          </>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Field label="Ad zone id">
             {zones ? (
@@ -441,7 +445,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
             {zonesErr && <p className="text-[11px] text-amber-400/80 mt-1">{zonesErr}</p>}
           </Field>
           <Field label="Слотов">
-            <input className="input tabular-nums" type="number" min={1} max={100} value={p.adSlots} onChange={(e) => set({ adSlots: Number(e.target.value) || 14 })} />
+            <input className="input tabular-nums" type="number" min={1} max={100} value={p.adSlots} onChange={(e) => set({ adSlots: Number(e.target.value) || 12 })} />
           </Field>
         </div>
         <ScreenFields p={p} set={set} />
