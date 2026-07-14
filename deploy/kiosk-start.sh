@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Запуск Chromium kiosk под cage (Wayland single-app, §10).
-# Читает флаги из chromium-flags.conf, ждёт backend, прячет курсор.
+# Читает флаги из chromium-flags.conf, ждёт backend.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,5 +19,6 @@ done
 # Собираем флаги (без пустых строк и комментариев).
 mapfile -t FLAGS < <(grep -vE '^\s*(#|$)' "$FLAGS_FILE")
 
-# cage запускает один GUI-апп на весь экран. Курсор скрыт самим cage (-d).
+# cage запускает один GUI-апп на весь экран (-d: без client-side decorations).
+# Курсор мыши прячется в рендерере (cursor:none в styles.css) — cage его не скрывает.
 exec cage -d -- "$CHROMIUM" "${FLAGS[@]}"
