@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -264,9 +265,21 @@ func (s *Store) SaveCampaign(c model.Campaign) error {
 		if cr.ID == "" {
 			cr.ID = "cr_" + c.ID
 		}
-		if _, err := tx.Exec(`INSERT INTO creatives (id, campaign_id, kind, asset_id, overlay_asset_id, dur_sec, fit)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			cr.ID, c.ID, string(cr.Kind), cr.AssetID, cr.OverlayAssetID, cr.DurSec, cr.Fit); err != nil {
+		// spec_13 §13: гарантируем Base≥1 и legacy-зеркало (kind/asset_id/overlay)
+		// для компилятора плана; v2-структуру пишем в base_json/alpha_json.
+		model.NormalizeCreative(cr)
+		baseJSON, err := json.Marshal(cr.Base)
+		if err != nil {
+			return err
+		}
+		alphaJSON, err := json.Marshal(cr.Alpha)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO creatives (id, campaign_id, kind, asset_id, overlay_asset_id, dur_sec, fit, base_json, alpha_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			cr.ID, c.ID, string(cr.Kind), cr.AssetID, cr.OverlayAssetID, cr.DurSec, cr.Fit,
+			string(baseJSON), string(alphaJSON)); err != nil {
 			return err
 		}
 	}
@@ -345,17 +358,37 @@ func (s *Store) SetCampaignStatus(id, status string) error {
 
 // creativeFor читает единственный креатив кампании; nil если нет.
 func (s *Store) creativeFor(campaignID string) (*model.Creative, error) {
-	row := s.db.QueryRow(`SELECT id, campaign_id, kind, asset_id, overlay_asset_id, dur_sec, fit
+	row := s.db.QueryRow(`SELECT id, campaign_id, kind, asset_id, overlay_asset_id, dur_sec, fit,
+		COALESCE(base_json,''), COALESCE(alpha_json,'')
 		FROM creatives WHERE campaign_id = ? LIMIT 1`, campaignID)
 	var cr model.Creative
-	var kind string
-	if err := row.Scan(&cr.ID, &cr.CampaignID, &kind, &cr.AssetID, &cr.OverlayAssetID, &cr.DurSec, &cr.Fit); err != nil {
+	var kind, baseJSON, alphaJSON string
+	if err := row.Scan(&cr.ID, &cr.CampaignID, &kind, &cr.AssetID, &cr.OverlayAssetID, &cr.DurSec, &cr.Fit,
+		&baseJSON, &alphaJSON); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
 	cr.Kind = model.CreativeKind(kind)
+	if baseJSON != "" {
+		if err := json.Unmarshal([]byte(baseJSON), &cr.Base); err != nil {
+			return nil, err
+		}
+	}
+	if alphaJSON != "" {
+		if err := json.Unmarshal([]byte(alphaJSON), &cr.Alpha); err != nil {
+			return nil, err
+		}
+	}
+	// Legacy-строка (до spec_13): base_json пуст → синтезируем v2 из legacy-колонок
+	// (§13) через NormalizeCreative (legacy kind решает placement fullscreen|adzone).
+	if len(cr.Base) == 0 {
+		model.NormalizeCreative(&cr)
+	}
+	if cr.Alpha == nil {
+		cr.Alpha = []model.AlphaLayer{}
+	}
 	return &cr, nil
 }
 

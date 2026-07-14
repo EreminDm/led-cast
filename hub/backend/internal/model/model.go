@@ -3,7 +3,10 @@
 // в JSON-контракт плеера (model.PlaylistItem у плеера) — см. пакет playerapi.
 package model
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Player — экран в реестре hub (spec_6 §4.1). id совпадает с player.json.id
 // плеера (spec_5 §4) для сквозной привязки аналитики.
@@ -169,15 +172,197 @@ const (
 	CreativeAlphaFullscreen CreativeKind = "alpha_fullscreen" // альфа на весь экран
 )
 
-// Creative — креатив кампании (spec_6 §4.3). MVP — один на кампанию.
+// Creative — креатив кампании (spec_6 §4.3, spec_13 §4). Один на кампанию; занимает
+// ОДИН слот позиции. spec_13: базовый ролик — список версий Base (ротация по циклам,
+// §5), поверх — альфа-слои Alpha (§6). Legacy-поля Kind/AssetID/OverlayAssetID —
+// зеркало Base[0]/Alpha[0] (NormalizeCreative, §13) для компилятора плана до v2.
 type Creative struct {
 	ID             string       `json:"id"`
 	CampaignID     string       `json:"campaignId"`
-	Kind           CreativeKind `json:"kind"`
-	AssetID        string       `json:"assetId"`        // базовый ассет медиатеки hub
-	OverlayAssetID string       `json:"overlayAssetId"` // альфа-оверлей (для alpha_*)
-	DurSec         int          `json:"durSec"`         // длительность слота (0 = длина видео)
+	Kind           CreativeKind `json:"kind"`           // legacy-зеркало Alpha[0] (spec_13 §13)
+	AssetID        string       `json:"assetId"`        // legacy-зеркало Base[0].AssetID
+	OverlayAssetID string       `json:"overlayAssetId"` // legacy-зеркало Alpha[0].Versions[0]
+	DurSec         int          `json:"durSec"`         // длительность слота (0 = длина текущей базовой версии)
 	Fit            string       `json:"fit"`            // cover | contain
+
+	Base  []CreativeVersion `json:"base"`  // ≥1 версия базового ролика (ротация §5)
+	Alpha []AlphaLayer      `json:"alpha"` // 0..K альфа-слоёв поверх базы, z-order по индексу
+}
+
+// CreativeVersion — одна версия элемента креатива (spec_13 §4): ассет партнёра +
+// необязательный ярлык (напр. язык). Порядок в списке = порядок ротации (§5).
+type CreativeVersion struct {
+	AssetID string `json:"assetId"`
+	Label   string `json:"label,omitempty"`
+}
+
+// AlphaPlacement — как расположен альфа-слой (spec_13 §6).
+type AlphaPlacement string
+
+const (
+	AlphaFullscreen AlphaPlacement = "fullscreen" // на весь экран
+	AlphaAdZone     AlphaPlacement = "adzone"     // поверх рекламной зоны (наследие overlay, spec_6 §4.3)
+	AlphaRegions    AlphaPlacement = "regions"    // на заданные области-четырёхугольники (px панели)
+)
+
+// AlphaSource — источник файла альфа-слоя (spec_13 §7).
+type AlphaSource string
+
+const (
+	AlphaSourceLocal AlphaSource = "local" // версии из медиатеки
+	AlphaSourceAPI   AlphaSource = "api"   // интеграция по URL (spec_14; в компиляции пропускается)
+)
+
+// Point — точка в пикселях панели (Width×Height экрана, spec_8), от левого-верхнего угла.
+type Point struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// Quad — четырёхугольник области альфы (spec_13 §6.2): 4 независимых угла в px панели;
+// допускается скошенный/перспективный контур (гомография на плеере, §9.3).
+type Quad struct {
+	TL Point `json:"tl"`
+	TR Point `json:"tr"`
+	BR Point `json:"br"`
+	BL Point `json:"bl"`
+}
+
+// AlphaLayer — альфа-слой поверх базового ролика (spec_13 §6); виден в ad-слоте
+// своего креатива (§6.4). При placement=regions рисуется в каждой фигуре Regions.
+type AlphaLayer struct {
+	ID        string            `json:"id"`
+	Placement AlphaPlacement    `json:"placement"`
+	Regions   []Quad            `json:"regions,omitempty"`  // при placement=regions: ≥1 фигура
+	Source    AlphaSource       `json:"source"`
+	Versions  []CreativeVersion `json:"versions,omitempty"` // при source=local: ≥1 версия (ротация §5)
+	APIURL    string            `json:"apiUrl,omitempty"`   // при source=api (spec_14)
+}
+
+// NormalizeCreative приводит креатив к консистентному виду (spec_13 §4, §13):
+// гарантирует ≥1 базовую версию (подъём legacy AssetID) и ЗЕРКАЛИТ v2 → legacy-поля
+// (Kind/AssetID/OverlayAssetID), чтобы компилятор плана (store/compile.go) работал
+// до перехода на v2 (§8). Идемпотентна.
+func NormalizeCreative(cr *Creative) {
+	if cr == nil {
+		return
+	}
+	// Подъём legacy → v2, если v2-поля не заданы (§13): база из AssetID, альфа-слой
+	// из overlay (legacy kind решает placement: fullscreen | adzone).
+	if len(cr.Base) == 0 && cr.AssetID != "" {
+		cr.Base = []CreativeVersion{{AssetID: cr.AssetID}}
+	}
+	if len(cr.Alpha) == 0 && cr.OverlayAssetID != "" {
+		placement := AlphaAdZone
+		if cr.Kind == CreativeAlphaFullscreen {
+			placement = AlphaFullscreen
+		}
+		cr.Alpha = []AlphaLayer{{
+			ID:        cr.ID + "-a0",
+			Placement: placement,
+			Source:    AlphaSourceLocal,
+			Versions:  []CreativeVersion{{AssetID: cr.OverlayAssetID}},
+		}}
+	}
+	if cr.Alpha == nil {
+		cr.Alpha = []AlphaLayer{}
+	}
+	if cr.Fit == "" {
+		cr.Fit = "cover"
+	}
+	// Зеркало v2 → legacy для компилятора плана (§8): Base[0] и первый рабочий
+	// (local, с версией) альфа-слой.
+	if len(cr.Base) > 0 {
+		cr.AssetID = cr.Base[0].AssetID
+	}
+	cr.Kind = CreativeStandard
+	cr.OverlayAssetID = ""
+	for _, l := range cr.Alpha {
+		if l.Source != AlphaSourceLocal || len(l.Versions) == 0 || l.Versions[0].AssetID == "" {
+			continue
+		}
+		cr.OverlayAssetID = l.Versions[0].AssetID
+		switch l.Placement {
+		case AlphaFullscreen:
+			cr.Kind = CreativeAlphaFullscreen
+		case AlphaAdZone:
+			cr.Kind = CreativeAlphaOverlay
+		default: // regions — нет legacy-эквивалента; мост: fullscreen (геометрию даёт T13.4)
+			cr.Kind = CreativeAlphaFullscreen
+		}
+		break
+	}
+}
+
+// CreativeAssetIDs — все ассеты креатива (базовые версии + local-альфа-версии) для
+// гейта принадлежности партнёру (spec_6 §5.5, spec_13 §12). Дедуп, порядок стабилен.
+func (cr *Creative) CreativeAssetIDs() []string {
+	if cr == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, v := range cr.Base {
+		add(v.AssetID)
+	}
+	for _, l := range cr.Alpha {
+		if l.Source != AlphaSourceLocal {
+			continue
+		}
+		for _, v := range l.Versions {
+			add(v.AssetID)
+		}
+	}
+	return out
+}
+
+// ValidateCreative проверяет структурную корректность v2-креатива (spec_13 §12);
+// "" = ок. Границы регионов (px в пределах панели) проверяет вызывающий с контекстом
+// разрешения экрана.
+func ValidateCreative(cr *Creative) string {
+	if cr == nil {
+		return ""
+	}
+	if len(cr.Base) == 0 {
+		return "creative: нужна хотя бы одна базовая версия (base)"
+	}
+	for _, v := range cr.Base {
+		if v.AssetID == "" {
+			return "creative: пустой assetId в базовой версии"
+		}
+	}
+	for i, l := range cr.Alpha {
+		switch l.Placement {
+		case AlphaFullscreen, AlphaAdZone, AlphaRegions:
+		default:
+			return fmt.Sprintf("alpha[%d]: неизвестный placement %q", i, l.Placement)
+		}
+		if l.Placement == AlphaRegions && len(l.Regions) == 0 {
+			return fmt.Sprintf("alpha[%d]: placement=regions требует хотя бы одну фигуру", i)
+		}
+		switch l.Source {
+		case AlphaSourceLocal:
+			if len(l.Versions) == 0 {
+				return fmt.Sprintf("alpha[%d]: source=local требует хотя бы одну версию", i)
+			}
+			for _, v := range l.Versions {
+				if v.AssetID == "" {
+					return fmt.Sprintf("alpha[%d]: пустой assetId в версии", i)
+				}
+			}
+		case AlphaSourceAPI:
+			// URL допустимо пустой в этой спеке (заглушка spec_14 §7).
+		default:
+			return fmt.Sprintf("alpha[%d]: неизвестный source %q", i, l.Source)
+		}
+	}
+	return ""
 }
 
 // Статусы кампании (spec_6 §4.2). draft слоты не бронирует.

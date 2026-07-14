@@ -177,10 +177,7 @@ func (s *server) checkCreativeOwnership(c model.Campaign) (string, string, map[s
 	if c.Creative == nil {
 		return "", "", nil
 	}
-	for _, assetID := range []string{c.Creative.AssetID, c.Creative.OverlayAssetID} {
-		if assetID == "" {
-			continue
-		}
+	for _, assetID := range c.Creative.CreativeAssetIDs() {
 		a, err := s.d.Store.GetAsset(assetID)
 		if err != nil {
 			return "UNKNOWN_ASSET", "asset not found: " + assetID,
@@ -271,8 +268,12 @@ func validateCampaign(c *model.Campaign) string {
 	if c.Status == "" {
 		c.Status = model.CampaignScheduled
 	}
-	if c.Creative != nil && c.Creative.Fit == "" {
-		c.Creative.Fit = "cover"
+	if c.Creative != nil {
+		// spec_13 §4/§13: Base≥1, Fit-дефолт и legacy-зеркало; затем структурная проверка.
+		model.NormalizeCreative(c.Creative)
+		if msg := model.ValidateCreative(c.Creative); msg != "" {
+			return msg
+		}
 	}
 	if c.Targets == nil {
 		c.Targets = []model.CampaignTarget{}
