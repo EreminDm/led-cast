@@ -63,6 +63,7 @@ func main() {
 	hubTimePoll := flag.Duration("hub-time-poll", 5*time.Minute, "период поллинга /api/time hub (spec_7.4)")
 	hubAdZone := flag.String("hub-ad-zone", "", "id рекламной зоны для pull-ротации (spec_7.6); пусто = авто по kind==ad")
 	hubReportEvery := flag.Duration("hub-report-every", 30*time.Second, "период heartbeat-репорта в hub (spec_7.7)")
+	hubSweep := flag.Duration("hub-sweep", 5*time.Minute, "период страхующего sweep media-sync: докачка дрейфа/удалённых с диска файлов + ретеншн-GC (spec_7.5)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -154,7 +155,8 @@ func main() {
 	// «синхронизировать сейчас». Потребители OnPlan подключаются ниже, после сервера.
 	if *hubURL != "" {
 		syncer = mediasync.New(mediasync.Config{
-			Store: db, Transfers: transfers, HubURL: *hubURL, HubToken: *hubToken, MediaDir: *mediaDir, Logger: logger,
+			Store: db, Transfers: transfers, HubURL: *hubURL, HubToken: *hubToken, MediaDir: *mediaDir,
+			Sweep: *hubSweep, Logger: logger,
 		})
 	}
 	var mediaSyncer api.MediaSyncer

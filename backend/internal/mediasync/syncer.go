@@ -27,7 +27,7 @@ type Config struct {
 	HubURL    string
 	HubToken  string
 	MediaDir  string
-	Daily     time.Duration // период страхующего тика (дефолт 24ч)
+	Sweep     time.Duration // период страхующего sweep: дрейф/удалённые файлы + GC (дефолт 5м)
 	Logger    *slog.Logger
 }
 
@@ -50,8 +50,8 @@ func New(cfg Config) *Syncer {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	if cfg.Daily <= 0 {
-		cfg.Daily = 24 * time.Hour
+	if cfg.Sweep <= 0 {
+		cfg.Sweep = 5 * time.Minute
 	}
 	return &Syncer{cfg: cfg, log: cfg.Logger, trigger: make(chan struct{}, 1)}
 }
@@ -77,10 +77,12 @@ func (s *Syncer) OnReady(fn func()) {
 	s.mu.Unlock()
 }
 
-// Run — воркер: страхующий ежедневный тик + триггеры (OnPlan/onAsset). Один
-// поток ⇒ реконсиляции сериализованы.
+// Run — воркер: страхующий периодический sweep + триггеры (OnPlan/onAsset/Kick).
+// Sweep ловит дрейф без события: пропущенный nudge, а также медиафайл, удалённый
+// с диска мимо плеера (тогда have()=false ⇒ реконсиляция перекачает). Один поток
+// ⇒ реконсиляции сериализованы.
 func (s *Syncer) Run(ctx context.Context) {
-	t := time.NewTicker(s.cfg.Daily)
+	t := time.NewTicker(s.cfg.Sweep)
 	defer t.Stop()
 	for {
 		select {
@@ -302,15 +304,34 @@ func (s *Syncer) DayReady(date string) bool {
 }
 
 // ResolveSlot — assetSha → локальный assetId (для сборки дневного плейлиста 7.6).
+// Готов = есть строка карты, живой ассет в БД И его файл реально лежит на диске.
+// Последнее важно: файл могли удалить мимо плеера (ручная чистка, сбой ФС) — тогда
+// запись в БД осталась, а рендер ловит 404. Без проверки диска Reconcile считал бы
+// медиа готовым и не перекачивал, а отчёт в hub (7.7) врал бы «ready». Проверка =>
+// have()=false => реконсиляция переанонсит докачку, а гейт дня держит текущее.
 func (s *Syncer) ResolveSlot(assetSha string) (string, bool) {
 	id, ok, err := s.cfg.Store.HubAssetID(assetSha)
 	if err != nil || !ok {
 		return "", false
 	}
-	if _, e := s.cfg.Store.GetAsset(id); e != nil {
+	a, e := s.cfg.Store.GetAsset(id)
+	if e != nil {
 		return "", false // карта есть, а ассет пропал — не готов
 	}
+	if !s.fileOnDisk(a.Path) {
+		return "", false // запись есть, а файла на диске нет — не готов, перекачаем
+	}
 	return id, true
+}
+
+// fileOnDisk — основной медиафайл ассета присутствует в библиотеке. Пустой путь
+// (у готового ассета не бывает) считаем отсутствием.
+func (s *Syncer) fileOnDisk(relPath string) bool {
+	if relPath == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(s.cfg.MediaDir, filepath.FromSlash(relPath)))
+	return err == nil
 }
 
 func short(sha string) string {

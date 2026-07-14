@@ -275,3 +275,67 @@ func TestGCKeepsFileIfPlaylistReferenced(t *testing.T) {
 		t.Fatal("referenced file must be kept")
 	}
 }
+
+// TestMissingLocalFileReDownloads: файл удалён с диска мимо плеера (ручная чистка/
+// сбой ФС), а запись в БД и карта целы. Плеер обязан считать медиа НЕ готовым во
+// всех отчётах (иначе рендер ловит 404 навсегда, а hub видит ложное «ready») и
+// перекачать файл на следующей реконсиляции. Регресс на «система не докачивает».
+func TestMissingLocalFileReDownloads(t *testing.T) {
+	f := newFixture(t)
+	content := []byte("promo-bytes-that-will-be-deleted-on-disk")
+	sha, size := mediaFile(t, f.srcDir(), "lib/promo.mp4", content)
+
+	media := []hubagent.PlanMedia{{SHA256: sha, Size: size, Kind: "video", Name: "promo.mp4", Path: "lib/promo.mp4"}}
+	plan := planWith(media, []hubagent.PlanItem{{AssetSha: sha, DurSec: 10, Fit: "cover"}})
+
+	// Докачали и собрали в карту — медиа готово, файл на диске.
+	f.syncer.Reconcile(plan)
+	waitReady(t, f.st, sha, 5*time.Second)
+	f.syncer.Reconcile(plan)
+
+	id, ok := f.syncer.ResolveSlot(sha)
+	if !ok {
+		t.Fatal("precondition: media must be ready after download")
+	}
+	a, err := f.st.GetAsset(id)
+	if err != nil {
+		t.Fatalf("get asset: %v", err)
+	}
+
+	// Удаляем файл с диска мимо плеера (запись в БД и карта остаются).
+	if err := os.Remove(filepath.Join(f.mediaDir, filepath.FromSlash(a.Path))); err != nil {
+		t.Fatalf("remove media file: %v", err)
+	}
+
+	// Теперь медиа НЕ готово во всех гейтах готовности.
+	if _, stillOK := f.syncer.ResolveSlot(sha); stillOK {
+		t.Fatal("ResolveSlot must miss when file is gone from disk")
+	}
+	if r, tot := f.syncer.MediaReady(); r != 0 || tot != 1 {
+		t.Fatalf("MediaReady=%d/%d, want 0/1 after file delete", r, tot)
+	}
+	if f.syncer.DayReady(plan.Days[0].Date) {
+		t.Fatal("DayReady must be false when a slot file is gone")
+	}
+	ws := f.syncer.WindowStatus() // отчёт в hub (7.7): sha должен уйти в not-ready
+	if ws.Ready != 0 || len(ws.NotReady) != 1 || ws.NotReady[0].SHA != sha {
+		t.Fatalf("WindowStatus must report the sha not-ready, got %+v", ws)
+	}
+
+	// Реконсиляция должна ПЕРЕКАЧАТЬ пропавший файл (hub его ещё раздаёт).
+	f.syncer.Reconcile(plan)
+	waitReady(t, f.st, sha, 5*time.Second)
+	f.syncer.Reconcile(plan)
+
+	id2, ok := f.syncer.ResolveSlot(sha)
+	if !ok {
+		t.Fatal("media must be ready again after re-download")
+	}
+	a2, err := f.st.GetAsset(id2)
+	if err != nil {
+		t.Fatalf("get re-downloaded asset: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.mediaDir, filepath.FromSlash(a2.Path))); err != nil {
+		t.Fatalf("re-downloaded file must be back on disk: %v", err)
+	}
+}
