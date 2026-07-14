@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, mediaUrl, parseApiError } from "../api";
 import type {
+  AlphaLayer,
+  AlphaPlacement,
+  AlphaSource,
   Asset,
   Campaign,
-  CreativeKind,
+  CreativeVersion,
   Partner,
   Player,
   PlayerOccupancy,
+  Quad,
   SlotBooking,
   ValidateReport,
 } from "../types";
@@ -22,7 +26,7 @@ const blankCampaign = (): Campaign => ({
   endDate: today(),
   slotsPerPlayer: 1,
   status: "scheduled",
-  creative: { kind: "standard", assetId: "", overlayAssetId: "", durSec: 0, fit: "cover" },
+  creative: { durSec: 0, fit: "cover", base: [{ assetId: "" }], alpha: [] },
   targets: [],
 });
 
@@ -231,7 +235,43 @@ export function Campaigns({
   return (
     <div className="space-y-8">
       {err && <div className="text-xs text-rose-400 break-all">{err}</div>}
-      <div className="grid lg:grid-cols-[1fr_24rem] gap-6 items-start">
+      {/* Редактор кампании — на всю ширину (spec_13 §11); список скрыт на время правки. */}
+      {draft ? (
+        <CampaignForm
+          c={draft}
+          set={set}
+          partners={partners}
+          players={players}
+          screens={screens}
+          toggleScreen={toggleScreen}
+          mode={mode}
+          switchMode={switchMode}
+          targets={targets}
+          conflicts={conflicts}
+          manualIncomplete={manualIncomplete}
+          calendar={
+            screens.length > 0 && datesOK ? (
+              <SlotPlanner
+                players={players.filter((p) => screens.includes(p.id))}
+                days={days}
+                longPeriod={dateRange(draft.startDate, draft.endDate, 9999).length > MAX_CAL_DAYS}
+                occByPlayer={occByPlayer}
+                picks={picks}
+                mode={mode}
+                planByPlayer={planByPlayer}
+                onPickDay={pickDay}
+                onPickAll={pickAll}
+              />
+            ) : null
+          }
+          onSaved={async () => {
+            close();
+            await refresh();
+          }}
+          onCancel={close}
+          setReport={setReport}
+        />
+      ) : (
         <CampaignList
           campaigns={campaigns}
           players={players}
@@ -243,42 +283,6 @@ export function Campaigns({
               await refresh();
             }
           }}
-        />
-        {draft && (
-          <CampaignForm
-            c={draft}
-            set={set}
-            partners={partners}
-            players={players}
-            screens={screens}
-            toggleScreen={toggleScreen}
-            mode={mode}
-            switchMode={switchMode}
-            targets={targets}
-            conflicts={conflicts}
-            manualIncomplete={manualIncomplete}
-            onSaved={async () => {
-              close();
-              await refresh();
-            }}
-            onCancel={close}
-            setReport={setReport}
-          />
-        )}
-      </div>
-
-      {/* Большой блок посуточного планирования — отдельно от формы создания. */}
-      {draft && screens.length > 0 && datesOK && (
-        <SlotPlanner
-          players={players.filter((p) => screens.includes(p.id))}
-          days={days}
-          longPeriod={!!draft && dateRange(draft.startDate, draft.endDate, 9999).length > MAX_CAL_DAYS}
-          occByPlayer={occByPlayer}
-          picks={picks}
-          mode={mode}
-          planByPlayer={planByPlayer}
-          onPickDay={pickDay}
-          onPickAll={pickAll}
         />
       )}
 
@@ -461,6 +465,7 @@ function CampaignForm({
   targets,
   conflicts,
   manualIncomplete,
+  calendar,
   onSaved,
   onCancel,
   setReport,
@@ -476,14 +481,16 @@ function CampaignForm({
   targets: Campaign["targets"];
   conflicts: boolean;
   manualIncomplete: boolean;
+  calendar?: ReactNode;
   onSaved: () => void;
   onCancel: () => void;
   setReport: (r: ValidateReport | null) => void;
 }) {
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
+  const cr = c.creative!;
   const setCreative = (patch: Partial<NonNullable<Campaign["creative"]>>) =>
-    set({ creative: { ...c.creative!, ...patch } });
+    set({ creative: { ...cr, ...patch } });
 
   // Жёсткая привязка контента (spec_6 §4.5/§9.2): только ролики партнёра.
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -495,12 +502,9 @@ function CampaignForm({
     api.partnerAssets(c.partnerId).then(setAssets).catch(() => setAssets([]));
   }, [c.partnerId]);
 
+  // Смена партнёра сбрасывает креатив (ролики привязаны к партнёру, spec_6 §9.2).
   const pickPartner = (partnerId: string) =>
-    set({ partnerId, creative: { ...c.creative!, assetId: "", overlayAssetId: "", durSec: 0 } });
-  const pickAsset = (assetId: string) => {
-    const a = assets.find((x) => x.id === assetId);
-    setCreative({ assetId, durSec: a?.durSec ?? 0 });
-  };
+    set({ partnerId, creative: { durSec: 0, fit: cr.fit || "cover", base: [{ assetId: "" }], alpha: [] } });
 
   // Поиск по экранам: динамическая фильтрация (на ~100 экранах без него никак).
   const [screenQuery, setScreenQuery] = useState("");
@@ -515,8 +519,19 @@ function CampaignForm({
     set(c.endDate && startDate > c.endDate ? { startDate, endDate: startDate } : { startDate });
   const setEnd = (endDate: string) => set(endDate < c.startDate ? { endDate: c.startDate } : { endDate });
 
+  // Готовность креатива зеркалит серверный ValidateCreative (spec_13 §12).
+  const creativeReady =
+    cr.base.length > 0 &&
+    cr.base.every((v) => v.assetId) &&
+    cr.alpha.every((l) =>
+      l.source === "api"
+        ? true
+        : (l.versions?.length ?? 0) > 0 &&
+          (l.versions ?? []).every((v) => v.assetId) &&
+          (l.placement !== "regions" || (l.regions?.length ?? 0) > 0),
+    );
   const canSave =
-    c.partnerId !== "" && c.name.trim() !== "" && screens.length > 0 && c.creative?.assetId !== "" && !conflicts && !manualIncomplete;
+    c.partnerId !== "" && c.name.trim() !== "" && screens.length > 0 && creativeReady && !conflicts && !manualIncomplete;
 
   async function save() {
     setSaving(true);
@@ -527,82 +542,37 @@ function CampaignForm({
     } catch (e) {
       const p = parseApiError(e);
       if (p.report) setReport(p.report);
-      setErr(p.code === "SLOT_CONFLICT" ? "Конфликт слотов — устраните в календаре ниже и сохраните заново." : p.message);
+      setErr(p.code === "SLOT_CONFLICT" ? "Конфликт слотов — устраните в календаре и сохраните заново." : p.message);
     } finally {
       setSaving(false);
     }
   }
 
+  const partnerReady = !!c.partnerId;
+  // Альфа-файлы: alpha-совместимые (VP9 yuva420p или картинка с прозрачностью).
+  const alphaAssets = assets.filter((a) => a.kind === "alpha_video" || a.kind === "image");
+
   return (
-    <aside className="rounded border border-white/10 p-4 h-fit lg:sticky lg:top-6 space-y-2">
-      <h3 className="text-sm font-semibold mb-1 flex items-center gap-2">
-        {c.id ? "Кампания" : "Новая кампания"}
-        {/* Статусом управляет система: создаётся scheduled, active выставляет
-            успешная раздача на экраны (spec_6 §4.2/§8). */}
-        {c.id && <StatusChip status={c.status} />}
-      </h3>
-
-      {/* Шаг 1: партнёр — открывает доступ к его роликам (spec_6 §9.2). */}
-      <Field label="1. Партнёр">
-        <select className="input" value={c.partnerId} onChange={(e) => pickPartner(e.target.value)}>
-          <option value="">— выберите партнёра —</option>
-          {partners.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-      {/* Шаг 2: креатив из библиотеки выбранного партнёра. */}
-      <div className="border-t border-white/10 pt-2">
-        <div className="label">2. Креатив{c.partnerId ? "" : " — сначала выберите партнёра"}</div>
-        <select className="input" value={c.creative!.assetId} disabled={!c.partnerId} onChange={(e) => pickAsset(e.target.value)}>
-          <option value="">{c.partnerId ? (assets.length ? "— ролик —" : "у партнёра нет роликов") : "— ролик —"}</option>
-          {assets.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name} ({a.kind}, {a.durSec}с)
-            </option>
-          ))}
-        </select>
-        {c.partnerId && assets.length === 0 && (
-          <p className="text-[11px] text-amber-400/80 mt-1">Загрузите ролики на вкладке «Партнёры».</p>
-        )}
-        <div className="grid grid-cols-2 gap-2 mt-2">
-          <select className="input" value={c.creative!.kind} onChange={(e) => setCreative({ kind: e.target.value as CreativeKind })}>
-            <option value="standard">без альфы</option>
-            <option value="alpha_overlay">альфа-оверлей</option>
-            <option value="alpha_fullscreen">альфа на весь экран</option>
-          </select>
-          <input
-            className="input tabular-nums"
-            type="number"
-            min={0}
-            title="Секунд показа; 0 = как у ролика"
-            value={c.creative!.durSec}
-            onChange={(e) => setCreative({ durSec: Number(e.target.value) || 0 })}
-          />
-        </div>
-        {c.creative!.kind !== "standard" && (
-          <select
-            className="input mt-2"
-            value={c.creative!.overlayAssetId}
-            disabled={!c.partnerId}
-            onChange={(e) => setCreative({ overlayAssetId: e.target.value })}
-          >
-            <option value="">— альфа-оверлей —</option>
-            {assets.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.kind})
-              </option>
-            ))}
-          </select>
-        )}
+    <section className="rounded border border-white/10 p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold flex items-center gap-2">
+          {c.id ? "Кампания" : "Новая кампания"}
+          {/* Статусом управляет система (spec_6 §4.2/§8). */}
+          {c.id && <StatusChip status={c.status} />}
+        </h3>
+        <button className="btn-ghost" onClick={onCancel} title="Закрыть">✕</button>
       </div>
 
-      {/* Шаг 3: название, контракт, статус. */}
-      <div className="border-t border-white/10 pt-2 space-y-2">
-        <div className="label">3. Параметры</div>
+      {/* Шаг 1: партнёр (открывает его ролики, spec_6 §9.2) + мета кампании. */}
+      <div className="grid md:grid-cols-3 gap-2 items-end">
+        <Field label="1. Партнёр">
+          <select className="input" value={c.partnerId} onChange={(e) => pickPartner(e.target.value)}>
+            <option value="">— выберите партнёра —</option>
+            {partners.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </Field>
         <Field label="Название">
           <input className="input" value={c.name} placeholder="Летняя кампания" onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -611,11 +581,11 @@ function CampaignForm({
         </Field>
       </div>
 
-      {/* Шаг 4: целевые экраны — поиск сокращает список динамически. */}
-      <div className="border-t border-white/10 pt-2">
-        <div className="label">4. Целевые экраны ({screens.length})</div>
-        <input className="input mb-1" placeholder="Поиск экрана…" value={screenQuery} onChange={(e) => setScreenQuery(e.target.value)} />
-        <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+      {/* Шаг 2: целевые экраны. */}
+      <div className="border-t border-white/10 pt-3">
+        <div className="label mb-1">2. Экраны ({screens.length})</div>
+        <input className="input mb-2 max-w-xs" placeholder="Поиск экрана…" value={screenQuery} onChange={(e) => setScreenQuery(e.target.value)} />
+        <div className="max-h-40 overflow-y-auto grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1 pr-1">
           {visiblePlayers.map((p) => (
             <label key={p.id} className="flex items-center gap-2 text-sm cursor-pointer">
               <input type="checkbox" checked={screens.includes(p.id)} onChange={() => toggleScreen(p.id)} />
@@ -629,51 +599,190 @@ function CampaignForm({
         </div>
       </div>
 
-      {/* Шаг 5: даты + режим слотов; занятость и посуточный выбор — в блоке ниже. */}
-      <div className="border-t border-white/10 pt-2 space-y-2">
-        <div className="label">5. Даты и слоты</div>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="С">
-            <input className="input" type="date" value={c.startDate} onChange={(e) => setStart(e.target.value)} />
-          </Field>
-          <Field label="По">
-            <input className="input" type="date" min={c.startDate} value={c.endDate} onChange={(e) => setEnd(e.target.value)} />
-          </Field>
+      {/* Шаг 3: даты, режим слотов и календарь занятости (spec_13 §11.1). */}
+      <div className="border-t border-white/10 pt-3 space-y-2">
+        <div className="label">3. Даты и слоты</div>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="С"><input className="input" type="date" value={c.startDate} onChange={(e) => setStart(e.target.value)} /></Field>
+          <Field label="По"><input className="input" type="date" min={c.startDate} value={c.endDate} onChange={(e) => setEnd(e.target.value)} /></Field>
+          <div className="flex items-center gap-1 text-xs pb-1">
+            <span className="text-white/40 mr-1">Слоты:</span>
+            <button className={`px-2 py-1 rounded ${mode === "auto" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`} onClick={() => switchMode("auto")}>автоматически</button>
+            <button className={`px-2 py-1 rounded ${mode === "manual" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`} onClick={() => switchMode("manual")}>вручную</button>
+          </div>
         </div>
-        <div className="flex items-center gap-1 text-xs">
-          <span className="text-white/40 mr-1">Слоты:</span>
-          <button
-            className={`px-2 py-1 rounded ${mode === "auto" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`}
-            onClick={() => switchMode("auto")}
-          >
-            автоматически
-          </button>
-          <button
-            className={`px-2 py-1 rounded ${mode === "manual" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`}
-            onClick={() => switchMode("manual")}
-          >
-            вручную
-          </button>
-        </div>
-        {screens.length > 0 && (
-          <p className="text-[11px] text-white/30">Занятость и посуточный выбор позиций — в блоке «Планирование слотов» ниже.</p>
+        {calendar ?? (screens.length === 0 && <p className="text-[11px] text-white/30">Выберите экраны — появится календарь занятости.</p>)}
+      </div>
+
+      {/* Шаг 4: креатив — версии базы + альфа-слои (spec_13 §11.3). */}
+      <div className="border-t border-white/10 pt-3 space-y-2">
+        <div className="label">4. Креатив{partnerReady ? "" : " — сначала выберите партнёра"}</div>
+        {partnerReady && assets.length === 0 && (
+          <p className="text-[11px] text-amber-400/80">У партнёра нет роликов — загрузите на вкладке «Партнёры».</p>
         )}
+        <div className="grid lg:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <div className="text-xs text-white/60">Базовый ролик · версии (ротация по циклам, §5)</div>
+            <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} onChange={(base) => setCreative({ base })} />
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <label className="text-[11px] text-white/40">Fit
+                <select className="input mt-0.5" value={cr.fit} onChange={(e) => setCreative({ fit: e.target.value })}>
+                  <option value="cover">cover</option>
+                  <option value="contain">contain</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-white/40">Длит., с (0 = ролик)
+                <input className="input mt-0.5 tabular-nums" type="number" min={0} value={cr.durSec} onChange={(e) => setCreative({ durSec: Number(e.target.value) || 0 })} />
+              </label>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs text-white/60">Альфа-слои (поверх ролика в его слоте, §6)</div>
+            <AlphaLayers alpha={cr.alpha} assets={alphaAssets} partnerReady={partnerReady} onChange={(alpha) => setCreative({ alpha })} />
+          </div>
+        </div>
       </div>
 
       {manualIncomplete && (
-        <div className="text-xs text-amber-400/90">Ручной режим: каждому дню каждого экрана нужна позиция — заполните календарь ниже.</div>
+        <div className="text-xs text-amber-400/90">Ручной режим: каждому дню каждого экрана нужна позиция — заполните календарь.</div>
       )}
-      {conflicts && <div className="text-xs text-rose-300">Есть конфликты слотов — переставьте позиции в календаре ниже, смените даты или снимите спорные экраны.</div>}
+      {conflicts && <div className="text-xs text-rose-300">Есть конфликты слотов — переставьте позиции в календаре, смените даты или снимите спорные экраны.</div>}
       {err && <div className="text-xs text-rose-400 break-words">{err}</div>}
-      <div className="flex gap-2 pt-1">
-        <button className="btn-sky" disabled={!canSave || saving} onClick={save}>
-          {saving ? "…" : "Сохранить"}
-        </button>
-        <button className="btn-ghost" onClick={onCancel}>
-          Отмена
-        </button>
+      <div className="flex gap-2 pt-3 border-t border-white/10">
+        <button className="btn-sky" disabled={!canSave || saving} onClick={save}>{saving ? "…" : "Сохранить"}</button>
+        <button className="btn-ghost" onClick={onCancel}>Отмена</button>
       </div>
-    </aside>
+    </section>
+  );
+}
+
+// VersionRows — версии элемента (база или local-альфа-слой) с +/− (spec_13 §5/§11.3).
+// Порядок строк = порядок ротации по циклам. Последнюю строку убрать нельзя (нужна ≥1).
+function VersionRows({ versions, assets, partnerReady, onChange }: {
+  versions: CreativeVersion[];
+  assets: Asset[];
+  partnerReady: boolean;
+  onChange: (v: CreativeVersion[]) => void;
+}) {
+  const setAt = (i: number, patch: Partial<CreativeVersion>) => onChange(versions.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+  const add = () => onChange([...versions, { assetId: "" }]);
+  const del = (i: number) => onChange(versions.filter((_, j) => j !== i));
+  return (
+    <div className="space-y-1">
+      {versions.map((v, i) => (
+        <div key={i} className="flex items-center gap-1">
+          <span className="text-white/30 text-[11px] w-4 tabular-nums text-right">{i + 1}</span>
+          <select className="input flex-1 text-xs" disabled={!partnerReady} value={v.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
+            <option value="">{assets.length ? "— файл —" : "нет файлов"}</option>
+            {assets.map((a) => (
+              <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
+            ))}
+          </select>
+          <input className="input w-14 text-xs" placeholder="RU" title="ярлык версии (язык)" value={v.label ?? ""} onChange={(e) => setAt(i, { label: e.target.value })} />
+          <button className="btn-ghost px-2" title="убрать версию" disabled={versions.length <= 1} onClick={() => del(i)}>−</button>
+        </div>
+      ))}
+      <button className="btn-ghost text-[11px]" disabled={!partnerReady} onClick={add}>+ версия</button>
+    </div>
+  );
+}
+
+// AlphaLayers — список альфа-слоёв с +/− (spec_13 §6/§11.3). Порядок = z-order снизу вверх.
+function AlphaLayers({ alpha, assets, partnerReady, onChange }: {
+  alpha: AlphaLayer[];
+  assets: Asset[];
+  partnerReady: boolean;
+  onChange: (a: AlphaLayer[]) => void;
+}) {
+  const setAt = (i: number, patch: Partial<AlphaLayer>) => onChange(alpha.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const add = () => onChange([...alpha, { placement: "fullscreen", source: "local", versions: [{ assetId: "" }], regions: [] }]);
+  const del = (i: number) => onChange(alpha.filter((_, j) => j !== i));
+  return (
+    <div className="space-y-2">
+      {alpha.map((l, i) => (
+        <AlphaLayerCard key={i} idx={i} layer={l} assets={assets} partnerReady={partnerReady} onChange={(patch) => setAt(i, patch)} onDelete={() => del(i)} />
+      ))}
+      {alpha.length === 0 && <p className="text-[11px] text-white/30">Слоёв нет. Добавьте, если нужен альфа-канал поверх ролика.</p>}
+      <button className="btn-ghost text-[11px]" disabled={!partnerReady} onClick={add}>+ альфа-слой</button>
+    </div>
+  );
+}
+
+const PLACEMENT_LABEL: Record<AlphaPlacement, string> = { fullscreen: "весь экран", adzone: "по рекламе", regions: "область" };
+
+function AlphaLayerCard({ idx, layer, assets, partnerReady, onChange, onDelete }: {
+  idx: number;
+  layer: AlphaLayer;
+  assets: Asset[];
+  partnerReady: boolean;
+  onChange: (patch: Partial<AlphaLayer>) => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="rounded border border-white/10 p-2 space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-white/60">Слой {idx + 1}</span>
+        <button className="btn-ghost px-2" title="убрать слой" onClick={onDelete}>✕</button>
+      </div>
+      <div className="flex gap-1">
+        {(["fullscreen", "adzone", "regions"] as AlphaPlacement[]).map((pl) => (
+          <button key={pl} className={`flex-1 rounded border px-1.5 py-1 text-[11px] ${layer.placement === pl ? "border-sky-400/60 bg-sky-500/20 text-sky-200" : "border-white/10 text-white/50 hover:border-white/20"}`} onClick={() => onChange({ placement: pl })}>
+            {PLACEMENT_LABEL[pl]}
+          </button>
+        ))}
+      </div>
+      {layer.placement === "regions" && (
+        <RegionsEditor regions={layer.regions ?? []} onChange={(regions) => onChange({ regions })} />
+      )}
+      <div className="flex gap-1 text-[11px]">
+        {(["local", "api"] as AlphaSource[]).map((s) => (
+          <button key={s} className={`flex-1 rounded border px-1.5 py-1 ${layer.source === s ? "border-violet-400/60 bg-violet-500/20 text-violet-200" : "border-white/10 text-white/50 hover:border-white/20"}`} onClick={() => onChange({ source: s })}>
+            {s === "local" ? "файл" : "API-интеграция"}
+          </button>
+        ))}
+      </div>
+      {layer.source === "local" ? (
+        <VersionRows versions={layer.versions ?? [{ assetId: "" }]} assets={assets} partnerReady={partnerReady} onChange={(versions) => onChange({ versions })} />
+      ) : (
+        <div>
+          <input className="input font-mono text-[11px]" placeholder="https://api.example/asset" value={layer.apiUrl ?? ""} onChange={(e) => onChange({ apiUrl: e.target.value })} />
+          <p className="text-[10px] text-amber-400/80 mt-1">интеграция — будущая спека (spec_14); слой пока не попадёт в раздачу.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// RegionsEditor — фигуры-четырёхугольники слоя (spec_13 §6.2): 4 угла в px панели,
+// можно скошенные. Несколько фигур = несколько областей.
+function RegionsEditor({ regions, onChange }: { regions: Quad[]; onChange: (r: Quad[]) => void }) {
+  const blank = (): Quad => ({ tl: { x: 0, y: 0 }, tr: { x: 0, y: 0 }, br: { x: 0, y: 0 }, bl: { x: 0, y: 0 } });
+  const add = () => onChange([...regions, blank()]);
+  const del = (i: number) => onChange(regions.filter((_, j) => j !== i));
+  const setCorner = (i: number, corner: keyof Quad, axis: "x" | "y", val: number) =>
+    onChange(regions.map((q, j) => (j === i ? { ...q, [corner]: { ...q[corner], [axis]: val } } : q)));
+  return (
+    <div className="space-y-1.5">
+      {regions.map((q, i) => (
+        <div key={i} className="rounded border border-white/10 p-1.5">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] text-white/40">фигура {i + 1} · px панели</span>
+            <button className="btn-ghost px-1.5 text-[11px]" title="убрать фигуру" onClick={() => del(i)}>−</button>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(["tl", "tr", "bl", "br"] as (keyof Quad)[]).map((corner) => (
+              <div key={corner} className="flex items-center gap-1">
+                <span className="text-[10px] text-white/40 w-5 uppercase">{corner}</span>
+                <input className="input text-[11px] tabular-nums w-full px-1" type="number" title={`${corner} x`} value={q[corner].x} onChange={(e) => setCorner(i, corner, "x", Number(e.target.value) || 0)} />
+                <input className="input text-[11px] tabular-nums w-full px-1" type="number" title={`${corner} y`} value={q[corner].y} onChange={(e) => setCorner(i, corner, "y", Number(e.target.value) || 0)} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      {regions.length === 0 && <p className="text-[10px] text-amber-400/80">добавьте хотя бы одну фигуру</p>}
+      <button className="btn-ghost text-[11px]" onClick={add}>+ фигура</button>
+    </div>
   );
 }
 

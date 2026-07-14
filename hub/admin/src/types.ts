@@ -117,16 +117,47 @@ export interface Asset {
   createdAt: string;
 }
 
-export type CreativeKind = "standard" | "alpha_overlay" | "alpha_fullscreen";
+export type CreativeKind = "standard" | "alpha_overlay" | "alpha_fullscreen"; // legacy (spec_13 §13)
+
+export interface CreativeVersion {
+  assetId: string;
+  label?: string; // напр. язык (RU/KZ); порядок в списке = порядок ротации (spec_13 §5)
+}
+
+export type AlphaPlacement = "fullscreen" | "adzone" | "regions"; // spec_13 §6
+export type AlphaSource = "local" | "api"; // spec_13 §7
+
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface Quad {
+  tl: Point;
+  tr: Point;
+  br: Point;
+  bl: Point;
+}
+
+export interface AlphaLayer {
+  id?: string;
+  placement: AlphaPlacement;
+  regions?: Quad[]; // при placement="regions": ≥1 фигура (px панели)
+  source: AlphaSource;
+  versions?: CreativeVersion[]; // при source="local": ≥1 версия (ротация §5)
+  apiUrl?: string; // при source="api" (spec_14, заглушка)
+}
 
 export interface Creative {
   id?: string;
   campaignId?: string;
-  kind: CreativeKind;
-  assetId: string;
-  overlayAssetId: string;
-  durSec: number;
-  fit: string;
+  durSec: number; // длительность слота (0 = длина текущей базовой версии)
+  fit: string; // cover | contain
+  base: CreativeVersion[]; // ≥1 версия базового ролика (spec_13 §4)
+  alpha: AlphaLayer[]; // 0..K альфа-слоёв, z-order по индексу
+  // legacy-зеркало (spec_13 §13): сервер заполняет из base[0]/alpha[0]; фронт не задаёт.
+  kind?: CreativeKind;
+  assetId?: string;
+  overlayAssetId?: string;
 }
 
 export type CampaignStatus = "draft" | "scheduled" | "active" | "completed" | "canceled";
