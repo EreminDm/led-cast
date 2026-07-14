@@ -549,8 +549,11 @@ function CampaignForm({
   }
 
   const partnerReady = !!c.partnerId;
-  // Альфа-файлы: alpha-совместимые (VP9 yuva420p или картинка с прозрачностью).
-  const alphaAssets = assets.filter((a) => a.kind === "alpha_video" || a.kind === "image");
+  // Референс-экран для модели областей альфы: первый выбранный с заданным разрешением
+  // (координаты фигур — в px панели, spec_13 §6.2); дефолт — вертикальный 1080×1920.
+  const refScreen = players.find((p) => screens.includes(p.id) && (p.width ?? 0) > 0 && (p.height ?? 0) > 0);
+  const refW = refScreen?.width || 1080;
+  const refH = refScreen?.height || 1920;
 
   return (
     <section className="rounded border border-white/10 p-4 space-y-4">
@@ -623,7 +626,7 @@ function CampaignForm({
         <div className="grid lg:grid-cols-2 gap-4">
           <div className="space-y-2">
             <div className="text-xs text-white/60">Базовый ролик · версии (ротация по циклам, §5)</div>
-            <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} onChange={(base) => setCreative({ base })} />
+            <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} onChange={(base) => setCreative({ base, durSec: shortestBaseDur(base, assets) })} />
             <div className="grid grid-cols-2 gap-2 pt-1">
               <label className="text-[11px] text-white/40">Fit
                 <select className="input mt-0.5" value={cr.fit} onChange={(e) => setCreative({ fit: e.target.value })}>
@@ -631,14 +634,14 @@ function CampaignForm({
                   <option value="contain">contain</option>
                 </select>
               </label>
-              <label className="text-[11px] text-white/40">Длит., с (0 = ролик)
+              <label className="text-[11px] text-white/40">Длит., с (авто = короткий)
                 <input className="input mt-0.5 tabular-nums" type="number" min={0} value={cr.durSec} onChange={(e) => setCreative({ durSec: Number(e.target.value) || 0 })} />
               </label>
             </div>
           </div>
           <div className="space-y-2">
             <div className="text-xs text-white/60">Альфа-слои (поверх ролика в его слоте, §6)</div>
-            <AlphaLayers alpha={cr.alpha} assets={alphaAssets} partnerReady={partnerReady} onChange={(alpha) => setCreative({ alpha })} />
+            <AlphaLayers alpha={cr.alpha} assets={assets} partnerReady={partnerReady} refW={refW} refH={refH} onChange={(alpha) => setCreative({ alpha })} />
           </div>
         </div>
       </div>
@@ -688,10 +691,12 @@ function VersionRows({ versions, assets, partnerReady, onChange }: {
 }
 
 // AlphaLayers — список альфа-слоёв с +/− (spec_13 §6/§11.3). Порядок = z-order снизу вверх.
-function AlphaLayers({ alpha, assets, partnerReady, onChange }: {
+function AlphaLayers({ alpha, assets, partnerReady, refW, refH, onChange }: {
   alpha: AlphaLayer[];
   assets: Asset[];
   partnerReady: boolean;
+  refW: number;
+  refH: number;
   onChange: (a: AlphaLayer[]) => void;
 }) {
   const setAt = (i: number, patch: Partial<AlphaLayer>) => onChange(alpha.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -700,7 +705,7 @@ function AlphaLayers({ alpha, assets, partnerReady, onChange }: {
   return (
     <div className="space-y-2">
       {alpha.map((l, i) => (
-        <AlphaLayerCard key={i} idx={i} layer={l} assets={assets} partnerReady={partnerReady} onChange={(patch) => setAt(i, patch)} onDelete={() => del(i)} />
+        <AlphaLayerCard key={i} idx={i} layer={l} assets={assets} partnerReady={partnerReady} refW={refW} refH={refH} onChange={(patch) => setAt(i, patch)} onDelete={() => del(i)} />
       ))}
       {alpha.length === 0 && <p className="text-[11px] text-white/30">Слоёв нет. Добавьте, если нужен альфа-канал поверх ролика.</p>}
       <button className="btn-ghost text-[11px]" disabled={!partnerReady} onClick={add}>+ альфа-слой</button>
@@ -710,11 +715,13 @@ function AlphaLayers({ alpha, assets, partnerReady, onChange }: {
 
 const PLACEMENT_LABEL: Record<AlphaPlacement, string> = { fullscreen: "весь экран", adzone: "по рекламе", regions: "область" };
 
-function AlphaLayerCard({ idx, layer, assets, partnerReady, onChange, onDelete }: {
+function AlphaLayerCard({ idx, layer, assets, partnerReady, refW, refH, onChange, onDelete }: {
   idx: number;
   layer: AlphaLayer;
   assets: Asset[];
   partnerReady: boolean;
+  refW: number;
+  refH: number;
   onChange: (patch: Partial<AlphaLayer>) => void;
   onDelete: () => void;
 }) {
@@ -732,7 +739,7 @@ function AlphaLayerCard({ idx, layer, assets, partnerReady, onChange, onDelete }
         ))}
       </div>
       {layer.placement === "regions" && (
-        <RegionsEditor regions={layer.regions ?? []} onChange={(regions) => onChange({ regions })} />
+        <RegionsEditor regions={layer.regions ?? []} refW={refW} refH={refH} onChange={(regions) => onChange({ regions })} />
       )}
       <div className="flex gap-1 text-[11px]">
         {(["local", "api"] as AlphaSource[]).map((s) => (
@@ -755,14 +762,26 @@ function AlphaLayerCard({ idx, layer, assets, partnerReady, onChange, onDelete }
 
 // RegionsEditor — фигуры-четырёхугольники слоя (spec_13 §6.2): 4 угла в px панели,
 // можно скошенные. Несколько фигур = несколько областей.
-function RegionsEditor({ regions, onChange }: { regions: Quad[]; onChange: (r: Quad[]) => void }) {
-  const blank = (): Quad => ({ tl: { x: 0, y: 0 }, tr: { x: 0, y: 0 }, br: { x: 0, y: 0 }, bl: { x: 0, y: 0 } });
+function RegionsEditor({ regions, refW, refH, onChange }: {
+  regions: Quad[];
+  refW: number;
+  refH: number;
+  onChange: (r: Quad[]) => void;
+}) {
+  // Первичная фигура — квадрат 10×10 px в левом-верхнем углу (spec_13 §6.2).
+  const blank = (): Quad => ({ tl: { x: 0, y: 0 }, tr: { x: 10, y: 0 }, br: { x: 10, y: 10 }, bl: { x: 0, y: 10 } });
   const add = () => onChange([...regions, blank()]);
   const del = (i: number) => onChange(regions.filter((_, j) => j !== i));
   const setCorner = (i: number, corner: keyof Quad, axis: "x" | "y", val: number) =>
     onChange(regions.map((q, j) => (j === i ? { ...q, [corner]: { ...q[corner], [axis]: val } } : q)));
   return (
     <div className="space-y-1.5">
+      {regions.length > 0 && (
+        <div className="flex flex-col items-center gap-0.5">
+          <RegionCanvas regions={regions} refW={refW} refH={refH} onChange={onChange} />
+          <span className="text-[10px] text-white/30">модель экрана {refW}×{refH} px · тяни точки</span>
+        </div>
+      )}
       {regions.map((q, i) => (
         <div key={i} className="rounded border border-white/10 p-1.5">
           <div className="flex items-center justify-between mb-1">
@@ -784,6 +803,74 @@ function RegionsEditor({ regions, onChange }: { regions: Quad[]; onChange: (r: Q
       <button className="btn-ghost text-[11px]" onClick={add}>+ фигура</button>
     </div>
   );
+}
+
+// RegionCanvas — модель экрана с перетаскиваемыми углами фигур (spec_13 §6.2/§11.4).
+// Масштаб ~1:5 (0.2), ужимается под крупные панели. Координаты углов — px панели.
+function RegionCanvas({ regions, refW, refH, onChange }: {
+  regions: Quad[];
+  refW: number;
+  refH: number;
+  onChange: (r: Quad[]) => void;
+}) {
+  const corners: (keyof Quad)[] = ["tl", "tr", "br", "bl"];
+  const k = Math.min(0.2, 220 / refW, 420 / refH);
+  const cw = Math.max(1, Math.round(refW * k));
+  const ch = Math.max(1, Math.round(refH * k));
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const drag = useRef<{ ri: number; c: keyof Quad } | null>(null);
+  const move = (clientX: number, clientY: number) => {
+    if (!drag.current || !svgRef.current) return;
+    const r = svgRef.current.getBoundingClientRect();
+    const x = Math.round(Math.max(0, Math.min(refW, (clientX - r.left) / k)));
+    const y = Math.round(Math.max(0, Math.min(refH, (clientY - r.top) / k)));
+    const { ri, c } = drag.current;
+    onChange(regions.map((q, j) => (j === ri ? { ...q, [c]: { x, y } } : q)));
+  };
+  return (
+    <svg
+      ref={svgRef}
+      width={cw}
+      height={ch}
+      className="border border-white/20 bg-black/40 touch-none"
+      onPointerMove={(e) => move(e.clientX, e.clientY)}
+      onPointerUp={() => (drag.current = null)}
+    >
+      {regions.map((q, ri) => (
+        <g key={ri}>
+          <polygon
+            points={corners.map((c) => `${q[c].x * k},${q[c].y * k}`).join(" ")}
+            fill="rgba(139,92,246,0.25)"
+            stroke="rgb(167,139,250)"
+            strokeWidth={1}
+          />
+          {corners.map((c) => (
+            <circle
+              key={c}
+              cx={q[c].x * k}
+              cy={q[c].y * k}
+              r={4}
+              fill="rgb(167,139,250)"
+              style={{ cursor: "grab" }}
+              onPointerDown={(e) => {
+                drag.current = { ri, c };
+                svgRef.current?.setPointerCapture(e.pointerId);
+              }}
+            />
+          ))}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+// shortestBaseDur — длительность слота = минимальная длительность среди базовых
+// версий (альфа не учитываем, spec_13 §5); 0 если ни одна не разрешилась.
+function shortestBaseDur(base: CreativeVersion[], assets: Asset[]): number {
+  const durs = base
+    .map((v) => assets.find((a) => a.id === v.assetId)?.durSec ?? 0)
+    .filter((d) => d > 0);
+  return durs.length ? Math.min(...durs) : 0;
 }
 
 const STATUS_CHIP: Record<string, string> = {
