@@ -75,6 +75,33 @@ type PlanItem struct {
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
 	SlotPos        int    `json:"slotPos"` // позиция слота в дне 1..adSlots (spec_10); 0 = не задано
+
+	// v2 (spec_13 §8.1): версии базы по sha (порядок = ротация §5) и альфа-слои.
+	// assetSha/overlaySha/overlayTarget выше — зеркало Base[0]/Alpha[0] для фолбэка (§8.3).
+	BaseVersions []string    `json:"baseVersions,omitempty"`
+	Alpha        []PlanAlpha `json:"alpha,omitempty"`
+}
+
+// PlanAlpha — альфа-слой слота в бандле (spec_13 §8.1): расположение, геометрия и
+// версии по sha256 (порядок = ротация §5).
+type PlanAlpha struct {
+	Placement string   `json:"placement"`         // fullscreen | adzone | regions
+	Regions   []Quad   `json:"regions,omitempty"` // при placement=regions: ≥1 фигура (px панели)
+	Versions  []string `json:"versions"`          // sha256; порядок = ротация
+}
+
+// Point — точка в пикселях панели (spec_13 §6.2), от левого-верхнего угла.
+type Point struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// Quad — четырёхугольник области альфы (spec_13 §6.2): 4 независимых угла в px панели.
+type Quad struct {
+	TL Point `json:"tl"`
+	TR Point `json:"tr"`
+	BR Point `json:"br"`
+	BL Point `json:"bl"`
 }
 
 // PlanMedia — запись манифеста медиа (spec_7.2 §4.1.3).

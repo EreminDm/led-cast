@@ -86,6 +86,55 @@ func TestActivatesCurrentDayWithAttribution(t *testing.T) {
 	}
 }
 
+// TestBuildsV2VersionsAndAlpha — слот плана v2 (spec_13 §9): версии базы + альфа-слои
+// (fullscreen + regions) резолвятся в локальные asset_id, геометрия переносится,
+// legacy-зеркало сохранено. Смена версий переактивирует день (новая signature).
+func TestBuildsV2VersionsAndAlpha(t *testing.T) {
+	quad := hubagent.Quad{TL: hubagent.Point{X: 80, Y: 120}, TR: hubagent.Point{X: 520, Y: 90}, BR: hubagent.Point{X: 540, Y: 760}, BL: hubagent.Point{X: 60, Y: 800}}
+	slot := hubagent.PlanItem{
+		AssetSha: "shaRu", OverlaySha: "shaFx", OverlayTarget: "fullscreen",
+		DurSec: 8, Fit: "cover", CreativeID: "cr1", PartnerID: "kro", ContractSlotID: "K-9",
+		BaseVersions: []string{"shaRu", "shaKz"},
+		Alpha: []hubagent.PlanAlpha{
+			{Placement: "fullscreen", Versions: []string{"shaFx"}},
+			{Placement: "regions", Regions: []hubagent.Quad{quad}, Versions: []string{"shaBadge"}},
+		},
+	}
+	p := &fakePlan{ok: true, today: "2026-07-08", plan: planOf(day("2026-07-08", slot))}
+	m := &fakeMedia{
+		ready:   map[string]bool{"2026-07-08": true},
+		resolve: map[string]string{"shaRu": "ru", "shaKz": "kz", "shaFx": "fx", "shaBadge": "badge"},
+	}
+	a := &fakeAct{zone: "zone-ad"}
+	s := newSched(p, m, a)
+	s.reevaluate()
+
+	if len(a.activated) != 1 || len(a.activated[0].Items) != 1 {
+		t.Fatalf("want 1 activation with 1 slot: %+v", a.activated)
+	}
+	it := a.activated[0].Items[0]
+	if it.AssetID != "ru" || it.Overlay != "fx" || it.OverlayTarget != "fullscreen" {
+		t.Fatalf("legacy mirror: %+v", it)
+	}
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "ru" || it.BaseVersions[1] != "kz" {
+		t.Fatalf("baseVersions resolve: %v", it.BaseVersions)
+	}
+	if len(it.Alpha) != 2 || it.Alpha[0].Placement != "fullscreen" || it.Alpha[0].Versions[0] != "fx" {
+		t.Fatalf("alpha0: %+v", it.Alpha)
+	}
+	if it.Alpha[1].Placement != "regions" || len(it.Alpha[1].Regions) != 1 ||
+		it.Alpha[1].Regions[0].TL.X != 80 || it.Alpha[1].Regions[0].BR.Y != 760 || it.Alpha[1].Versions[0] != "badge" {
+		t.Fatalf("alpha1 regions geometry: %+v", it.Alpha[1])
+	}
+
+	// Смена набора версий базы → новая signature → повторная активация того же дня.
+	p.plan.Days[0].Playlist.Items[0].BaseVersions = []string{"shaKz", "shaRu"}
+	s.reevaluate()
+	if len(a.activated) != 2 {
+		t.Fatalf("version reorder must re-activate (new signature), got %d activations", len(a.activated))
+	}
+}
+
 func TestRotationOnDayBoundary(t *testing.T) {
 	p := &fakePlan{ok: true, today: "2026-07-08", plan: planOf(
 		day("2026-07-08", hubagent.PlanItem{AssetSha: "shaA"}),

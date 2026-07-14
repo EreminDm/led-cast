@@ -6,6 +6,7 @@ package dayrotation
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -194,6 +195,23 @@ func (s *Scheduler) reevaluate() {
 // buildDayPlaylist собирает model.Playlist дня из слотов плана: ResolveSlot по sha
 // + перенос атрибуции (spec_7.6 §3). ok=false, если какой-то слот не резолвится.
 func (s *Scheduler) buildDayPlaylist(day hubagent.PlanDay) (model.Playlist, bool) {
+	// resolveVers переводит sha версий в локальные asset_id (spec_13 §5), пропуская
+	// отсутствующие на диске (фолбэк по доступному подмножеству, §9.5).
+	resolveVers := func(shas []string) []string {
+		if len(shas) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(shas))
+		for _, sha := range shas {
+			if id, ok := s.cfg.Media.ResolveSlot(sha); ok {
+				out = append(out, id)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
 	items := make([]model.PlaylistItem, 0, len(day.Playlist.Items))
 	for _, it := range day.Playlist.Items {
 		assetID, ok := s.cfg.Media.ResolveSlot(it.AssetSha)
@@ -216,9 +234,39 @@ func (s *Scheduler) buildDayPlaylist(day hubagent.PlanDay) (model.Playlist, bool
 			}
 			pi.Overlay = ov
 		}
+		// Креатив v2 (spec_13 §9): версии базы + альфа-слои по локальным asset_id.
+		pi.BaseVersions = resolveVers(it.BaseVersions)
+		for _, l := range it.Alpha {
+			vers := resolveVers(l.Versions)
+			if len(vers) == 0 {
+				continue // ни одной версии слоя на диске — слой пропускаем (§9.5)
+			}
+			pi.Alpha = append(pi.Alpha, model.PlaylistAlpha{
+				Placement: l.Placement,
+				Regions:   toModelQuads(l.Regions),
+				Versions:  vers,
+			})
+		}
 		items = append(items, pi)
 	}
 	return model.Playlist{ID: adPlaylistID, Loop: true, Items: items}, true
+}
+
+// toModelQuads переводит четырёхугольники плана в доменные (spec_13 §6.2).
+func toModelQuads(qs []hubagent.Quad) []model.Quad {
+	if len(qs) == 0 {
+		return nil
+	}
+	out := make([]model.Quad, len(qs))
+	for i, q := range qs {
+		out[i] = model.Quad{
+			TL: model.Point{X: q.TL.X, Y: q.TL.Y},
+			TR: model.Point{X: q.TR.X, Y: q.TR.Y},
+			BR: model.Point{X: q.BR.X, Y: q.BR.Y},
+			BL: model.Point{X: q.BL.X, Y: q.BL.Y},
+		}
+	}
+	return out
 }
 
 // note логирует действие только при смене статуса (анти-спам на тиках).
@@ -243,6 +291,8 @@ func dayFor(plan hubagent.Plan, date string) (hubagent.PlanDay, bool) {
 }
 
 // signature — стабильная подпись набора слотов (для идемпотентности активации).
+// Включает v2-поля (версии базы + альфа-слои с геометрией, spec_13 §9), чтобы смена
+// версий/областей/слоёв тоже переактивировала день.
 func signature(pl model.Playlist) string {
 	var b strings.Builder
 	for _, it := range pl.Items {
@@ -253,6 +303,18 @@ func signature(pl model.Playlist) string {
 		b.WriteString(it.OverlayTarget)
 		b.WriteByte('|')
 		b.WriteString(it.CreativeID)
+		b.WriteByte('|')
+		b.WriteString(strings.Join(it.BaseVersions, ","))
+		for _, l := range it.Alpha {
+			b.WriteByte('|')
+			b.WriteString(l.Placement)
+			b.WriteByte(':')
+			b.WriteString(strings.Join(l.Versions, ","))
+			for _, q := range l.Regions {
+				fmt.Fprintf(&b, "@%d,%d,%d,%d,%d,%d,%d,%d",
+					q.TL.X, q.TL.Y, q.TR.X, q.TR.Y, q.BR.X, q.BR.Y, q.BL.X, q.BL.Y)
+			}
+		}
 		b.WriteByte('#')
 	}
 	return b.String()

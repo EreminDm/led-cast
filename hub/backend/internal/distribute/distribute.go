@@ -99,6 +99,20 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 		if err := ensure(it.Overlay); err != nil {
 			return fail(err.Error())
 		}
+		// Креатив v2 (spec_13 §8.2): доставляем ВСЕ версии базы и local-альфа-слоёв,
+		// а не только legacy-зеркало Base[0]/Alpha[0].
+		for _, id := range it.BaseVersions {
+			if err := ensure(id); err != nil {
+				return fail(err.Error())
+			}
+		}
+		for _, l := range it.Alpha {
+			for _, id := range l.Versions {
+				if err := ensure(id); err != nil {
+					return fail(err.Error())
+				}
+			}
+		}
 	}
 
 	// Сборка плеерного DTO с переназначенными asset id.
@@ -115,6 +129,15 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 		}
 		if it.Overlay != "" {
 			item.Overlay = idmap[it.Overlay]
+		}
+		// v2 (spec_13 §9): версии базы + альфа-слои по player asset_id (ремап через idmap).
+		item.BaseVersions = mapIDs(idmap, it.BaseVersions)
+		for _, l := range it.Alpha {
+			item.Alpha = append(item.Alpha, playerapi.PlaylistAlphaDTO{
+				Placement: l.Placement,
+				Regions:   toQuadDTOs(l.Regions),
+				Versions:  mapIDs(idmap, l.Versions),
+			})
 		}
 		dto.Items = append(dto.Items, item)
 	}
@@ -144,6 +167,41 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 	_ = d.store.SetSyncState(st)
 	d.logger.Info("sync ok", "player", playerID, "date", date, "items", len(pl.Items), "zone", adZone)
 	return st
+}
+
+// mapIDs переводит hub asset id версий в player asset id через карту доставки;
+// уже гарантированно доставленные (ensure) присутствуют. Пустые/недоставленные пропускает.
+func mapIDs(idmap map[string]string, hubIDs []string) []string {
+	if len(hubIDs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(hubIDs))
+	for _, id := range hubIDs {
+		if pid := idmap[id]; pid != "" {
+			out = append(out, pid)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// toQuadDTOs переводит области альфы (px панели) в DTO плеера (spec_13 §6.2).
+func toQuadDTOs(qs []model.Quad) []playerapi.QuadDTO {
+	if len(qs) == 0 {
+		return nil
+	}
+	out := make([]playerapi.QuadDTO, len(qs))
+	for i, q := range qs {
+		out[i] = playerapi.QuadDTO{
+			TL: playerapi.PointDTO{X: q.TL.X, Y: q.TL.Y},
+			TR: playerapi.PointDTO{X: q.TR.X, Y: q.TR.Y},
+			BR: playerapi.PointDTO{X: q.BR.X, Y: q.BR.Y},
+			BL: playerapi.PointDTO{X: q.BL.X, Y: q.BL.Y},
+		}
+	}
+	return out
 }
 
 // SyncAll раскатывает всех плееров реестра на date.

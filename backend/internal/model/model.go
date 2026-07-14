@@ -82,6 +82,29 @@ type Playlist struct {
 	MissingAssets []string `json:"missingAssets,omitempty"`
 }
 
+// Point — точка в пикселях панели (spec_13 §6.2), от левого-верхнего угла.
+type Point struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// Quad — четырёхугольник области альфы (spec_13 §6.2): 4 независимых угла в px
+// панели; допускается скошенный/перспективный контур (гомография в рендерере §9.3).
+type Quad struct {
+	TL Point `json:"tl"`
+	TR Point `json:"tr"`
+	BR Point `json:"br"`
+	BL Point `json:"bl"`
+}
+
+// PlaylistAlpha — альфа-слой слота (spec_13 §6): расположение, геометрия и версии
+// (asset_id, порядок = ротация §5). Виден пока играет базовый ролик слота (§6.4).
+type PlaylistAlpha struct {
+	Placement string   `json:"placement"`         // fullscreen | adzone | regions
+	Regions   []Quad   `json:"regions,omitempty"` // при placement=regions: ≥1 фигура (px панели)
+	Versions  []string `json:"versions"`          // asset_id версий; порядок = ротация
+}
+
 // PlaylistItem — элемент плейлиста.
 type PlaylistItem struct {
 	AssetID string `json:"assetId"`
@@ -94,6 +117,35 @@ type PlaylistItem struct {
 	CreativeID     string `json:"creativeId"`     // id креатива
 	PartnerID      string `json:"partnerId"`      // ссылка на partners.id (ключ для share of voice)
 	ContractSlotID string `json:"contractSlotId"` // id контрактного слота
+	// Креатив v2 (spec_13 §8/§9): версии базового ролика (asset_id, ротация по циклам)
+	// и альфа-слои. Поля assetId/overlay выше — зеркало Base[0]/Alpha[0] для фолбэка
+	// рендерера без v2 (§8.3). Пусто у legacy-плейлистов.
+	BaseVersions []string        `json:"baseVersions,omitempty"`
+	Alpha        []PlaylistAlpha `json:"alpha,omitempty"`
+}
+
+// AssetRefs — все ассеты слота (базовые версии + local-альфа-версии + legacy-зеркало)
+// для проверки готовности медиа (spec_2 §5, spec_13 §10). Дедуп, порядок стабилен.
+func (it PlaylistItem) AssetRefs() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	add(it.AssetID)
+	add(it.Overlay)
+	for _, id := range it.BaseVersions {
+		add(id)
+	}
+	for _, l := range it.Alpha {
+		for _, id := range l.Versions {
+			add(id)
+		}
+	}
+	return out
 }
 
 // Partner — рекламодатель/партнёр (spec_5 §5.3). Имя нужно отчётности (SoV).

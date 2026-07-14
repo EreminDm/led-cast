@@ -3,7 +3,8 @@ package playerapi
 import "fmt"
 
 // PlaylistItemDTO — элемент плейлиста в формате плеера (spec_2). Только поля,
-// которые плеер ожидает (у плеера decodeJSON с DisallowUnknownFields).
+// которые плеер ожидает (у плеера decodeJSON с DisallowUnknownFields) — ключи
+// обязаны совпадать с model.PlaylistItem плеера байт-в-байт.
 type PlaylistItemDTO struct {
 	AssetID        string `json:"assetId"`
 	DurSec         int    `json:"durSec"`
@@ -13,6 +14,30 @@ type PlaylistItemDTO struct {
 	CreativeID     string `json:"creativeId"`
 	PartnerID      string `json:"partnerId"`
 	ContractSlotID string `json:"contractSlotId"`
+	// Креатив v2 (spec_13 §8/§9): версии базы (player asset_id, ротация §5) и
+	// альфа-слои. Пусто → поля опущены, плеер играет legacy-зеркало (assetId/overlay).
+	BaseVersions []string           `json:"baseVersions,omitempty"`
+	Alpha        []PlaylistAlphaDTO `json:"alpha,omitempty"`
+}
+
+// PlaylistAlphaDTO — альфа-слой слота (spec_13 §6): расположение, геометрия, версии
+// (player asset_id). Зеркалит model.PlaylistAlpha плеера.
+type PlaylistAlphaDTO struct {
+	Placement string    `json:"placement"`
+	Regions   []QuadDTO `json:"regions,omitempty"`
+	Versions  []string  `json:"versions"`
+}
+
+// PointDTO/QuadDTO — область альфы в px панели (spec_13 §6.2). Зеркалит model.Quad плеера.
+type PointDTO struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+type QuadDTO struct {
+	TL PointDTO `json:"tl"`
+	TR PointDTO `json:"tr"`
+	BR PointDTO `json:"br"`
+	BL PointDTO `json:"bl"`
 }
 
 // PlaylistDTO — тело PUT /api/playlists/{id} плеера (spec_2).

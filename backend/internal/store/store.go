@@ -5,6 +5,7 @@ package store
 import (
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -257,7 +258,8 @@ func (s *Store) GetPlaylist(id string) (model.Playlist, error) {
 	p.Loop = loop != 0
 	rows, err := s.db.Query(`SELECT asset_id, COALESCE(dur_sec,0), COALESCE(fit,'cover'),
 		COALESCE(overlay,''), COALESCE(overlay_target,'ad_overlay'),
-		COALESCE(creative_id,''), COALESCE(partner_id,''), COALESCE(contract_slot_id,'')
+		COALESCE(creative_id,''), COALESCE(partner_id,''), COALESCE(contract_slot_id,''),
+		COALESCE(base_json,''), COALESCE(alpha_json,'')
 		FROM playlist_items WHERE playlist_id = ? ORDER BY position`, id)
 	if err != nil {
 		return p, err
@@ -265,9 +267,21 @@ func (s *Store) GetPlaylist(id string) (model.Playlist, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var it model.PlaylistItem
+		var baseJSON, alphaJSON string
 		if err := rows.Scan(&it.AssetID, &it.DurSec, &it.Fit, &it.Overlay, &it.OverlayTarget,
-			&it.CreativeID, &it.PartnerID, &it.ContractSlotID); err != nil {
+			&it.CreativeID, &it.PartnerID, &it.ContractSlotID, &baseJSON, &alphaJSON); err != nil {
 			return p, err
+		}
+		// Креатив v2 (spec_13 §9): версии базы + альфа-слои из JSON-колонок.
+		if baseJSON != "" {
+			if err := json.Unmarshal([]byte(baseJSON), &it.BaseVersions); err != nil {
+				return p, err
+			}
+		}
+		if alphaJSON != "" {
+			if err := json.Unmarshal([]byte(alphaJSON), &it.Alpha); err != nil {
+				return p, err
+			}
 		}
 		p.Items = append(p.Items, it)
 	}
@@ -329,11 +343,28 @@ func (s *Store) SavePlaylist(p model.Playlist) error {
 		if target == "" {
 			target = "ad_overlay"
 		}
+		// Креатив v2 (spec_13 §9): версии базы + альфа-слои в JSON-колонках. Пустые
+		// (legacy-плейлист) сохраняем как "", чтобы GetPlaylist не разбирал пустышку.
+		var baseJSON, alphaJSON string
+		if len(it.BaseVersions) > 0 {
+			b, err := json.Marshal(it.BaseVersions)
+			if err != nil {
+				return err
+			}
+			baseJSON = string(b)
+		}
+		if len(it.Alpha) > 0 {
+			b, err := json.Marshal(it.Alpha)
+			if err != nil {
+				return err
+			}
+			alphaJSON = string(b)
+		}
 		if _, err := tx.Exec(`INSERT INTO playlist_items
 			(playlist_id, asset_id, position, dur_sec, fit, overlay, overlay_target,
-			 creative_id, partner_id, contract_slot_id)
-			VALUES (?,?,?,?,?,?,?,?,?,?)`, p.ID, it.AssetID, i, it.DurSec, fit, it.Overlay, target,
-			it.CreativeID, it.PartnerID, it.ContractSlotID); err != nil {
+			 creative_id, partner_id, contract_slot_id, base_json, alpha_json)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, p.ID, it.AssetID, i, it.DurSec, fit, it.Overlay, target,
+			it.CreativeID, it.PartnerID, it.ContractSlotID, baseJSON, alphaJSON); err != nil {
 			return err
 		}
 	}
@@ -341,8 +372,9 @@ func (s *Store) SavePlaylist(p model.Playlist) error {
 }
 
 // MissingAssets возвращает отсортированный список упомянутых в плейлисте ассетов,
-// которых нет в медиатеке (spec_2 §5). Учитывает и основной asset_id, и непустой
-// overlay каждого элемента; дубликаты схлопываются.
+// которых нет в медиатеке (spec_2 §5). Учитывает все ассеты слота — версии базы,
+// версии альфа-слоёв и legacy-зеркало (PlaylistItem.AssetRefs, spec_13 §10);
+// дубликаты схлопываются.
 func (s *Store) MissingAssets(p model.Playlist) ([]string, error) {
 	seen := map[string]bool{}
 	var refs []string
@@ -354,8 +386,9 @@ func (s *Store) MissingAssets(p model.Playlist) ([]string, error) {
 		refs = append(refs, id)
 	}
 	for _, it := range p.Items {
-		add(it.AssetID)
-		add(it.Overlay)
+		for _, id := range it.AssetRefs() { // все версии базы + альфы + legacy-зеркало (spec_13 §10)
+			add(id)
+		}
 	}
 	var missing []string
 	for _, id := range refs {

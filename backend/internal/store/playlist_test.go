@@ -62,6 +62,58 @@ func TestMissingAssetsEmptyWhenAllPresent(t *testing.T) {
 	}
 }
 
+// TestPlaylistV2RoundTrip — креатив v2 (spec_13 §9): версии базы + альфа-слои
+// (fullscreen + regions с геометрией) переживают SavePlaylist→GetPlaylist через
+// JSON-колонки, а MissingAssets видит все версии.
+func TestPlaylistV2RoundTrip(t *testing.T) {
+	st := openTemp(t)
+	for _, id := range []string{"ru", "kz", "fx", "badge"} {
+		mustAsset(t, st, id)
+	}
+	quad := model.Quad{TL: model.Point{X: 80, Y: 120}, TR: model.Point{X: 520, Y: 90}, BR: model.Point{X: 540, Y: 760}, BL: model.Point{X: 60, Y: 800}}
+	in := model.Playlist{ID: "hub-ad", Loop: true, Items: []model.PlaylistItem{{
+		AssetID: "ru", DurSec: 8, Fit: "cover", CreativeID: "cr1", PartnerID: "kro", ContractSlotID: "K-9",
+		BaseVersions: []string{"ru", "kz"},
+		Alpha: []model.PlaylistAlpha{
+			{Placement: "fullscreen", Versions: []string{"fx"}},
+			{Placement: "regions", Regions: []model.Quad{quad}, Versions: []string{"badge"}},
+		},
+	}}}
+	if err := st.SavePlaylist(in); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := st.GetPlaylist("hub-ad")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if len(got.Items) != 1 {
+		t.Fatalf("items: %d", len(got.Items))
+	}
+	it := got.Items[0]
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "ru" || it.BaseVersions[1] != "kz" {
+		t.Fatalf("baseVersions round-trip: %v", it.BaseVersions)
+	}
+	if len(it.Alpha) != 2 || it.Alpha[0].Placement != "fullscreen" || it.Alpha[0].Versions[0] != "fx" {
+		t.Fatalf("alpha0 round-trip: %+v", it.Alpha)
+	}
+	if it.Alpha[1].Placement != "regions" || len(it.Alpha[1].Regions) != 1 || it.Alpha[1].Regions[0] != quad ||
+		it.Alpha[1].Versions[0] != "badge" {
+		t.Fatalf("alpha1 regions round-trip: %+v", it.Alpha[1])
+	}
+
+	// MissingAssets видит версии: удалим одну и ждём её в списке недостающих.
+	if err := st.DeleteAsset("kz"); err != nil {
+		t.Fatalf("delete asset: %v", err)
+	}
+	missing, err := st.MissingAssets(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "kz" {
+		t.Fatalf("MissingAssets over versions: %v", missing)
+	}
+}
+
 func TestDeletePlaylistCascades(t *testing.T) {
 	st := openTemp(t)
 	mustAsset(t, st, "a1")
