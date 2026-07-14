@@ -73,6 +73,14 @@ func (s *server) persistCampaign(w http.ResponseWriter, c model.Campaign) {
 	} else {
 		c.Status = model.CampaignScheduled
 	}
+	// Креатив v2 (spec_13 §4/§12): нормализация + структурная проверка — ТОЛЬКО при
+	// сохранении. Dry-run /validate креатив не требует, чтобы предпросмотр слотов
+	// работал на незаполненной форме (иначе авто-раскладка не подсветится зелёным).
+	model.NormalizeCreative(c.Creative)
+	if msg := model.ValidateCreative(c.Creative); msg != "" {
+		writeAPIError(w, http.StatusUnprocessableEntity, "INVALID_CAMPAIGN", msg, nil)
+		return
+	}
 	// Гейт принадлежности контента (spec_6 §5.5): ролики креатива обязаны
 	// принадлежать партнёру кампании — серверная гарантия инварианта UI.
 	if code, msg, extra := s.checkCreativeOwnership(c); code != "" {
@@ -267,13 +275,6 @@ func validateCampaign(c *model.Campaign) string {
 	}
 	if c.Status == "" {
 		c.Status = model.CampaignScheduled
-	}
-	if c.Creative != nil {
-		// spec_13 §4/§13: Base≥1, Fit-дефолт и legacy-зеркало; затем структурная проверка.
-		model.NormalizeCreative(c.Creative)
-		if msg := model.ValidateCreative(c.Creative); msg != "" {
-			return msg
-		}
 	}
 	if c.Targets == nil {
 		c.Targets = []model.CampaignTarget{}
