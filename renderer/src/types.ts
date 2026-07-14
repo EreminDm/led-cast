@@ -49,12 +49,34 @@ export interface Composition {
   layers: Layer[];
 }
 
+// Область альфы в px панели (spec_13 §6.2): 4 независимых угла (гомография §9.3).
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface Quad {
+  tl: Point;
+  tr: Point;
+  br: Point;
+  bl: Point;
+}
+
+// Альфа-слой слота (spec_13 §6): расположение, геометрия, версии (asset_id, ротация §5).
+export interface PlaylistAlpha {
+  placement: "fullscreen" | "adzone" | "regions";
+  regions?: Quad[];
+  versions: string[];
+}
+
 export interface PlaylistItem {
   assetId: string;
   durSec: number;
   fit: "cover" | "contain";
-  overlay?: string; // asset_id альфа-оверлея, "" = нет
+  overlay?: string; // asset_id альфа-оверлея legacy-зеркала, "" = нет
   overlayTarget?: "ad_overlay" | "fullscreen";
+  // Креатив v2 (spec_13 §8/§9): версии базы (asset_id, ротация по циклам) и альфа-слои.
+  baseVersions?: string[];
+  alpha?: PlaylistAlpha[];
 }
 
 export interface Playlist {

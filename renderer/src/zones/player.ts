@@ -1,13 +1,23 @@
-import type { OverlayTarget, ResolvedItem, ResolvedPlaylist } from "./protocol";
+import type { MediaKind, ResolvedAlphaInstance, ResolvedFit, ResolvedItem, ResolvedPlaylist } from "./protocol";
+
+// Источник медиа для загрузки: URL уже выбранной версии + тип + вписывание.
+interface MediaSource {
+  url: string;
+  kind: MediaKind;
+  fit: ResolvedFit;
+}
 
 // ZonePlayer — двухбуферный проигрыватель плейлиста зоны с hot-swap кроссфейдом (§5.3).
 // Инвариант: src никогда не меняется на ВИДИМОМ элементе — новый ассет грузится в
 // скрытый слот, по готовности (onload/canplaythrough) делается кроссфейд по opacity.
+// Креатив v2 (spec_13 §5): держит счётчик цикла; версия базы и каждого альфа-слоя
+// выбирается как versions[cycle % n]; цикл инкрементится на заворачивании плейлиста.
 export class ZonePlayer {
   private slots: [HTMLDivElement, HTMLDivElement];
   private active = 0; // индекс видимого слота
   private playlist: ResolvedPlaylist | null = null;
   private index = 0;
+  private cycle = 0; // номер прохода плейлиста (spec_13 §5): выбор версий по cycle % n
   private advanceTimer: number | null = null;
   private genId = 0; // защита от гонок при быстрой смене плейлиста
   private readonly fadeMs: number;
@@ -15,8 +25,9 @@ export class ZonePlayer {
   // status: assetId, ok, slotIndex (позиция в плейлисте), фактическая длительность, overlayAssetId (spec_5).
   onStatus?: (assetId: string, ok: boolean, slotIndex: number, durSec: number, overlayAssetId: string) => void;
   onError?: (message: string) => void;
-  // Оверлей текущего элемента (parent управляет альфа-слоем). "" = нет оверлея.
-  onOverlay?: (overlayAssetId: string, target: OverlayTarget) => void;
+  // Альфа-слои текущего креатива с выбранными по циклу версиями (parent их рисует).
+  // [] = снять альфу.
+  onAlpha?: (instances: ResolvedAlphaInstance[]) => void;
 
   constructor(root: HTMLElement, fadeMs = 600) {
     this.fadeMs = fadeMs;
@@ -37,11 +48,12 @@ export class ZonePlayer {
   setPlaylist(pl: ResolvedPlaylist): void {
     this.playlist = pl;
     this.index = 0;
+    this.cycle = 0; // новый набор/день — счётчик цикла с нуля (spec_13 §5, не персистим)
     this.genId++;
     this.clearTimer();
     if (!pl.items.length) {
       this.fadeToBlank();
-      this.onOverlay?.("", "ad_overlay"); // пустой плейлист — снять оверлей
+      this.onAlpha?.([]); // пустой плейлист — снять альфу
       return;
     }
     void this.showCurrent();
@@ -63,10 +75,11 @@ export class ZonePlayer {
     if (!pl || !pl.items.length) return;
     const myGen = this.genId;
     const item = pl.items[this.index];
+    const base = this.currentBase(item);
 
     let el: HTMLImageElement | HTMLVideoElement;
     try {
-      el = await this.loadMedia(item);
+      el = await this.loadMedia(base);
     } catch (e) {
       this.onError?.(`load failed: ${item.assetId} (${(e as Error).message})`);
       // не зацикливаемся: подождём и перейдём к следующему
@@ -104,8 +117,8 @@ export class ZonePlayer {
     }
 
     this.onStatus?.(item.assetId, true, this.index, playDur, item.overlayAssetId || "");
-    // Оверлей этого элемента: parent покажет/спрячет нужный слой.
-    this.onOverlay?.(item.overlayAssetId || "", item.overlayTarget || "ad_overlay");
+    // Альфа-слои этого креатива на текущий цикл: parent их рисует поверх зон (§9).
+    this.onAlpha?.(this.currentAlpha(item));
 
     // расписание перехода к следующему
     if (el instanceof HTMLVideoElement) {
@@ -119,28 +132,51 @@ export class ZonePlayer {
     }
   }
 
-  private loadMedia(item: ResolvedItem): Promise<HTMLImageElement | HTMLVideoElement> {
+  private loadMedia(src: MediaSource): Promise<HTMLImageElement | HTMLVideoElement> {
     return new Promise((resolve, reject) => {
-      if (item.kind === "video" || item.kind === "alpha_video") {
+      if (src.kind === "video" || src.kind === "alpha_video") {
         const v = document.createElement("video");
         v.muted = true;
         v.autoplay = true;
         v.loop = false;
         v.playsInline = true;
         v.preload = "auto";
-        v.style.cssText = `width:100%;height:100%;object-fit:${item.fit};display:block;`;
+        v.style.cssText = `width:100%;height:100%;object-fit:${src.fit};display:block;`;
         v.oncanplaythrough = () => resolve(v);
         v.onerror = () => reject(new Error("video error"));
-        v.src = item.url;
+        v.src = src.url;
         void v.play().catch(() => {/* autoplay-политика — игнор, oncanplaythrough всё равно сработает */});
       } else {
         const img = new Image();
-        img.style.cssText = `width:100%;height:100%;object-fit:${item.fit};display:block;`;
+        img.style.cssText = `width:100%;height:100%;object-fit:${src.fit};display:block;`;
         img.onload = () => resolve(img);
         img.onerror = () => reject(new Error("image error"));
-        img.src = item.url;
+        img.src = src.url;
       }
     });
+  }
+
+  // currentBase — версия базового ролика на текущий цикл (spec_13 §5): baseVersions[
+  // cycle % n]; пусто → legacy url/kind (фолбэк §8.3).
+  private currentBase(item: ResolvedItem): MediaSource {
+    const vs = item.baseVersions;
+    if (vs && vs.length) {
+      const v = vs[this.cycle % vs.length];
+      return { url: v.url, kind: v.kind, fit: item.fit };
+    }
+    return { url: item.url, kind: item.kind, fit: item.fit };
+  }
+
+  // currentAlpha — альфа-слои креатива с выбранной по циклу версией каждого слоя
+  // (spec_13 §5): layer.versions[cycle % m]. Ось версий независима на слой.
+  private currentAlpha(item: ResolvedItem): ResolvedAlphaInstance[] {
+    const out: ResolvedAlphaInstance[] = [];
+    for (const l of item.alpha ?? []) {
+      if (!l.versions.length) continue;
+      const v = l.versions[this.cycle % l.versions.length];
+      out.push({ placement: l.placement, regions: l.regions, url: v.url, kind: v.kind });
+    }
+    return out;
   }
 
   private advance(gen: number): void {
@@ -149,6 +185,7 @@ export class ZonePlayer {
     if (!pl || !pl.items.length) return;
     const last = this.index >= pl.items.length - 1;
     if (last && !pl.loop) return; // конец без зацикливания — стоп на последнем
+    if (last) this.cycle++; // заворачивание плейлиста → следующий цикл (spec_13 §5)
     this.index = last ? 0 : this.index + 1;
     void this.showCurrent();
   }

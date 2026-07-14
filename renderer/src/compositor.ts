@@ -1,6 +1,7 @@
 import type { Composition, Size, Transition, Zone } from "./types";
 import { zoneStubURL } from "./config";
 import { LayerManager } from "./layers";
+import { AlphaRenderer } from "./alpha";
 import { captureScreen } from "./capture";
 import type { AssetCatalog } from "./assets";
 import type { PlayInfo } from "./analytics";
@@ -21,15 +22,12 @@ export class Compositor {
   private root: HTMLElement;
   private cb: CompositorCallbacks;
   private layers: LayerManager;
+  private alpha: AlphaRenderer | null = null; // динамические альфа-слои креатива (spec_13 §9)
   private screen: HTMLDivElement | null = null;
 
   private zoneEls = new Map<string, HTMLIFrameElement>();
   private readyZones = new Set<string>();
   private pendingPlaylists = new Map<string, ResolvedPlaylist>();
-
-  // Слои текущей композиции по типу (для оверлеев из плейлиста) + активный playlist-оверлей.
-  private layersByKind = new Map<string, string>();
-  private playlistOverlayLayerId: string | null = null;
 
   // Геометрия текущей композиции — для full-screen скриншотов аналитики (spec_5).
   private zones: Zone[] = [];
@@ -48,11 +46,8 @@ export class Compositor {
     this.zoneEls.clear();
     this.readyZones.clear();
     this.pendingPlaylists.clear();
-    this.layersByKind.clear();
-    this.playlistOverlayLayerId = null;
     this.zones = comp.zones;
     this.canvas = comp.canvas;
-    for (const l of comp.layers) this.layersByKind.set(l.kind, l.id);
 
     const screen = document.createElement("div");
     screen.className = "screen";
@@ -63,8 +58,11 @@ export class Compositor {
       screen.appendChild(this.buildZone(zone));
     }
 
-    // Альфа-слои (§5.4) — поверх зон, держим смонтированными.
+    // Предзаданные слои композиции (§5.4) — управляются WS-командами showLayer/…
     this.layers.mount(screen, comp.layers, comp.zones);
+    // Динамические альфа-слои креатива из плейлиста (spec_13 §9): поверх зон.
+    const adRect = comp.zones.find((z) => z.kind === "ad")?.rect ?? null;
+    this.alpha = new AlphaRenderer(screen, adRect);
 
     this.root.appendChild(screen);
     this.screen = screen;
@@ -164,32 +162,12 @@ export class Compositor {
       case "error":
         this.cb.onZoneError?.(zoneId, d.message);
         break;
-      case "overlay":
-        this.applyPlaylistOverlay(d.overlayAssetId, d.target);
+      case "alpha":
+        // Альфа-слои текущего креатива (версии выбраны по циклу §5): рисуем поверх
+        // зон (fullscreen/adzone/regions с гомографией §9.3). [] — снять альфу.
+        this.alpha?.apply(d.instances);
         break;
     }
-  }
-
-  // Оверлей из плейлиста: показывает альфа-слой (ad_overlay/fullscreen) с источником
-  // overlayAssetId, пока играет элемент; "" — снимает текущий playlist-оверлей.
-  private applyPlaylistOverlay(overlayAssetId: string, target: string): void {
-    const fade = { kind: "fade" as const, durMs: 300 };
-    if (!overlayAssetId) {
-      if (this.playlistOverlayLayerId) {
-        this.layers.hideLayer(this.playlistOverlayLayerId, fade);
-        this.playlistOverlayLayerId = null;
-      }
-      return;
-    }
-    const layerId = this.layersByKind.get(target);
-    if (!layerId) return;
-    // сменили целевой слой — спрятать предыдущий
-    if (this.playlistOverlayLayerId && this.playlistOverlayLayerId !== layerId) {
-      this.layers.hideLayer(this.playlistOverlayLayerId, fade);
-    }
-    this.layers.patchLayer(layerId, undefined, overlayAssetId);
-    this.layers.showLayer(layerId, fade);
-    this.playlistOverlayLayerId = layerId;
   }
 
   // captureScreen снимает кадр всего экрана для аналитики (spec_5 §6).
