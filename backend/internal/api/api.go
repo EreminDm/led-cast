@@ -44,6 +44,12 @@ type PlanSource interface {
 // *mediasync.Syncer; nil в push/одиночном режиме.
 type MediaSyncer interface{ Kick() }
 
+// WeatherSource — последние известные t° для температурного виджета (spec_14 §7).
+// Реализуется hubagent.Agent; nil в push/одиночном режиме (виджет играет базу).
+type WeatherSource interface {
+	Weather() []hubagent.WeatherReading
+}
+
 // Deps — зависимости REST-слоя.
 type Deps struct {
 	Version   string
@@ -54,10 +60,11 @@ type Deps struct {
 	Transfers *transfer.Manager
 	Player    player.Identity // идентичность плеера (spec_5 §4)
 	MediaDir  string
-	APIToken  string      // bearer-токен для мутаций (spec_2 §6); пусто = открыто
-	HubClock  HubClock    // источник времени hub для /api/clock; nil = локальные часы
-	Plan      PlanSource  // источник недельного плана для /api/plan/week; nil = нет hub-агента
-	Syncer    MediaSyncer // media-sync для /api/plan/sync (spec_10); nil = push/одиночный
+	APIToken  string        // bearer-токен для мутаций (spec_2 §6); пусто = открыто
+	HubClock  HubClock      // источник времени hub для /api/clock; nil = локальные часы
+	Plan      PlanSource    // источник недельного плана для /api/plan/week; nil = нет hub-агента
+	Syncer    MediaSyncer   // media-sync для /api/plan/sync (spec_10); nil = push/одиночный
+	Weather   WeatherSource // t° для температурного виджета (spec_14 §7); nil = нет hub-агента
 
 	// Аналитика (spec_5): параметры для renderer'а (скриншоты).
 	AnalyticsShotWidth    int
@@ -85,6 +92,7 @@ func Router(d Deps) http.Handler {
 		api.Get("/status", s.getStatus)
 		api.Get("/player", s.getPlayer)
 		api.Get("/clock", s.getClock)        // время hub для info-часов renderer'а (§13.6)
+		api.Get("/weather", s.getWeather)    // t° для температурного виджета (spec_14 §7/§8)
 		api.Get("/plan/week", s.getPlanWeek) // недельный календарь + прогресс загрузки (spec_10)
 		api.Post("/plan/sync", s.syncNow)    // форс-реконсиляция media-sync (spec_10)
 

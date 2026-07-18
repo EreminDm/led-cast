@@ -78,8 +78,53 @@ type PlanItem struct {
 
 	// v2 (spec_13 §8.1): версии базы по sha (порядок = ротация §5) и альфа-слои.
 	// assetSha/overlaySha/overlayTarget выше — зеркало Base[0]/Alpha[0] для фолбэка (§8.3).
-	BaseVersions []string    `json:"baseVersions,omitempty"`
-	Alpha        []PlanAlpha `json:"alpha,omitempty"`
+	// spec_15 §5: версия несёт опциональный виджет (селектор ролика по сигналу).
+	BaseVersions []PlanBaseVersion `json:"baseVersions,omitempty"`
+	Alpha        []PlanAlpha       `json:"alpha,omitempty"`
+}
+
+// PlanBaseVersion — версия базы в бандле (spec_13 §8.1, spec_15 §5): sha + опц. виджет.
+// Зеркалит model.PlanBaseVersion хаба.
+type PlanBaseVersion struct {
+	AssetSha string      `json:"assetSha"`
+	Widget   *PlanWidget `json:"widget,omitempty"`
+}
+
+// PlanWidget — виджет версии в бандле (spec_14/15 §5). Зеркалит model.PlanWidget хаба.
+type PlanWidget struct {
+	Type        string                 `json:"type"`
+	TimeOfDay   *PlanTimeOfDayWidget   `json:"timeOfDay,omitempty"`
+	Temperature *PlanTemperatureWidget `json:"temperature,omitempty"`
+}
+
+// PlanTemperatureWidget — температурный виджет в бандле (spec_14 §5): пороги по sha.
+type PlanTemperatureWidget struct {
+	CitySource    string              `json:"citySource"`
+	FixedCity     string              `json:"fixedCity,omitempty"`
+	Thresholds    []PlanTempThreshold `json:"thresholds"`
+	StaleAfterMin int                 `json:"staleAfterMin"`
+	HysteresisC   float64             `json:"hysteresisC,omitempty"`
+}
+
+// PlanTempThreshold — порог в бандле (spec_14 §5): t° ≥ AtOrAboveC → ролик по sha.
+type PlanTempThreshold struct {
+	AtOrAboveC float64 `json:"atOrAboveC"`
+	AssetSha   string  `json:"assetSha"`
+	Label      string  `json:"label,omitempty"`
+}
+
+// PlanTimeOfDayWidget — time_of_day-виджет в бандле (spec_15 §5): окна по sha + опц. tz.
+type PlanTimeOfDayWidget struct {
+	TZ    string         `json:"tz,omitempty"`
+	Slots []PlanTimeSlot `json:"slots"`
+}
+
+// PlanTimeSlot — окно виджета в бандле (spec_15 §5): полуинтервал + ролик по sha.
+type PlanTimeSlot struct {
+	FromMin  int    `json:"fromMin"`
+	ToMin    int    `json:"toMin"`
+	AssetSha string `json:"assetSha"`
+	Label    string `json:"label,omitempty"`
 }
 
 // PlanAlpha — альфа-слой слота в бандле (spec_13 §8.1): расположение, геометрия и

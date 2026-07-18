@@ -73,7 +73,12 @@ func TestPlaylistV2RoundTrip(t *testing.T) {
 	quad := model.Quad{TL: model.Point{X: 80, Y: 120}, TR: model.Point{X: 520, Y: 90}, BR: model.Point{X: 540, Y: 760}, BL: model.Point{X: 60, Y: 800}}
 	in := model.Playlist{ID: "hub-ad", Loop: true, Items: []model.PlaylistItem{{
 		AssetID: "ru", DurSec: 8, Fit: "cover", CreativeID: "cr1", PartnerID: "kro", ContractSlotID: "K-9",
-		BaseVersions: []string{"ru", "kz"},
+		BaseVersions: []model.PlaylistBaseVersion{
+			{AssetID: "ru", Widget: &model.PlaylistWidget{Type: model.WidgetTimeOfDay, TimeOfDay: &model.PlaylistTimeOfDayWidget{
+				Slots: []model.PlaylistTimeSlot{{FromMin: 360, ToMin: 720, AssetID: "kz", Label: "Утро"}},
+			}}},
+			{AssetID: "kz"},
+		},
 		Alpha: []model.PlaylistAlpha{
 			{Placement: "fullscreen", Versions: []string{"fx"}},
 			{Placement: "regions", Regions: []model.Quad{quad}, Versions: []string{"badge"}},
@@ -90,8 +95,13 @@ func TestPlaylistV2RoundTrip(t *testing.T) {
 		t.Fatalf("items: %d", len(got.Items))
 	}
 	it := got.Items[0]
-	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "ru" || it.BaseVersions[1] != "kz" {
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0].AssetID != "ru" || it.BaseVersions[1].AssetID != "kz" {
 		t.Fatalf("baseVersions round-trip: %v", it.BaseVersions)
+	}
+	w := it.BaseVersions[0].Widget
+	if w == nil || w.Type != model.WidgetTimeOfDay || w.TimeOfDay == nil || len(w.TimeOfDay.Slots) != 1 ||
+		w.TimeOfDay.Slots[0].FromMin != 360 || w.TimeOfDay.Slots[0].AssetID != "kz" || w.TimeOfDay.Slots[0].Label != "Утро" {
+		t.Fatalf("widget round-trip: %+v", w)
 	}
 	if len(it.Alpha) != 2 || it.Alpha[0].Placement != "fullscreen" || it.Alpha[0].Versions[0] != "fx" {
 		t.Fatalf("alpha0 round-trip: %+v", it.Alpha)

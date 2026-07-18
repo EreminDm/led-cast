@@ -9,6 +9,8 @@ export interface PlayInfo {
   assetId: string;
   overlayAssetId: string;
   durSec: number;
+  playedLabel?: string; // ярлык окна/порога виджета (spec_14/15 §10)
+  playedTempC?: number | null; // t° на момент показа (spec_14 §8)
 }
 
 interface Config {
@@ -67,6 +69,8 @@ export class Analytics {
           overlayAssetId: info.overlayAssetId,
           startedAt: new Date(startedAt).toISOString(),
           durationS: info.durSec,
+          playedLabel: info.playedLabel ?? "",
+          playedTempC: info.playedTempC ?? null,
         }),
       });
       if (r.ok) eventId = (await r.json()).eventId;

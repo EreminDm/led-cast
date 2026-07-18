@@ -38,12 +38,33 @@ services:
       # Внутренняя связь hub → брокер (имя сервиса в compose-сети).
       - LEDCAST_NATS_URL=nats://nats:4222
       - LEDCAST_NATS_CREDS=/data/nats/hub.creds
+      # Внутренняя связь hub → weather-сервис (spec_14 §6/§7); наружу не торчит.
+      - WEATHER_URL=http://weather:8090
     volumes:
       - hub-data:/data
       - ./nats/hub.creds:/data/nats/hub.creds:ro
     depends_on:
       - nats
+      - weather
     stop_grace_period: 15s
+
+  # ── weather (spec_14 §6): единственная точка, знающая про внешний погодный API
+  #    (v1 Open-Meteo, без ключа). Только внутренняя сеть стека — портов наружу НЕТ.
+  weather:
+    build:
+      context: ../.. # корень репо (нужен hub/backend)
+      dockerfile: deploy/hub/Dockerfile.weather
+    image: ledcast-weather:latest
+    container_name: ledcast-weather
+    restart: unless-stopped
+    environment:
+      - WEATHER_ADDR=:8090
+      - WEATHER_PROVIDER=open-meteo
+      - WEATHER_REFRESH=15m
+      - WEATHER_PERSIST=/data/weather.json
+    volumes:
+      - weather-data:/data
+    stop_grace_period: 10s
 
   # ── Caddy: реверс-прокси. Сейчас HTTP :80; TLS — фаза 2 (см. Caddyfile).
   caddy:
@@ -64,5 +85,6 @@ services:
 
 volumes:
   hub-data:
+  weather-data:
   caddy-data:
   caddy-config:

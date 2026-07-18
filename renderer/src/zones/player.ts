@@ -1,10 +1,19 @@
 import type { MediaKind, ResolvedAlphaInstance, ResolvedFit, ResolvedItem, ResolvedPlaylist } from "./protocol";
+import { freshTempFor, nowMinutes, selectByTemp, selectByTime } from "./widget";
 
 // Источник медиа для загрузки: URL уже выбранной версии + тип + вписывание.
 interface MediaSource {
   url: string;
   kind: MediaKind;
   fit: ResolvedFit;
+}
+
+// Выбранная база с атрибуцией (spec_13 §9.4, spec_15 §10): что реально играет —
+// asset_id сыгравшего ролика (версия/окно виджета) + ярлык окна (для отчёта).
+interface ChosenBase extends MediaSource {
+  assetId: string;
+  label: string;
+  tempC: number | null; // t° на момент показа для температурного виджета (§10); null иначе
 }
 
 // ZonePlayer — двухбуферный проигрыватель плейлиста зоны с hot-swap кроссфейдом (§5.3).
@@ -23,7 +32,10 @@ export class ZonePlayer {
   private readonly fadeMs: number;
 
   // status: assetId, ok, slotIndex (позиция в плейлисте), фактическая длительность, overlayAssetId (spec_5).
-  onStatus?: (assetId: string, ok: boolean, slotIndex: number, durSec: number, overlayAssetId: string) => void;
+  // assetId — реально сыгравший ролик (версия/окно/порог виджета, §9.4/§14.8/§15.10);
+  // playedLabel — ярлык окна/порога ("" если нет); playedTempC — t° на момент показа
+  // для температурного виджета (null иначе).
+  onStatus?: (assetId: string, ok: boolean, slotIndex: number, durSec: number, overlayAssetId: string, playedLabel: string, playedTempC: number | null) => void;
   onError?: (message: string) => void;
   // Альфа-слои текущего креатива с выбранными по циклу версиями (parent их рисует).
   // [] = снять альфу.
@@ -116,7 +128,7 @@ export class ZonePlayer {
       playDur = item.durSec > 0 ? item.durSec : 8; // дефолт для картинок/виджетов
     }
 
-    this.onStatus?.(item.assetId, true, this.index, playDur, item.overlayAssetId || "");
+    this.onStatus?.(base.assetId, true, this.index, playDur, item.overlayAssetId || "", base.label, base.tempC);
     // Альфа-слои этого креатива на текущий цикл: parent их рисует поверх зон (§9).
     this.onAlpha?.(this.currentAlpha(item));
 
@@ -156,15 +168,28 @@ export class ZonePlayer {
     });
   }
 
-  // currentBase — версия базового ролика на текущий цикл (spec_13 §5): baseVersions[
-  // cycle % n]; пусто → legacy url/kind (фолбэк §8.3).
-  private currentBase(item: ResolvedItem): MediaSource {
+  // currentBase — базовый ролик слота на текущий вход (spec_13 §5, spec_15 §7).
+  // Внешняя ось — ротация: версия = baseVersions[cycle % n]. Внутренняя ось — виджет
+  // версии: если задан, выбираем ролик по сигналу (time_of_day — по местному времени),
+  // вне окон/без виджета → базовый ролик версии. Оценка — при входе в слот (не рвём
+  // текущий показ). Пусто → legacy url/kind (фолбэк §8.3).
+  private currentBase(item: ResolvedItem): ChosenBase {
     const vs = item.baseVersions;
     if (vs && vs.length) {
       const v = vs[this.cycle % vs.length];
-      return { url: v.url, kind: v.kind, fit: item.fit };
+      if (v.widget?.type === "time_of_day") {
+        const pick = selectByTime(v.widget, nowMinutes(v.widget.timeOfDay?.tz));
+        if (pick) return { url: pick.url, kind: pick.kind, fit: item.fit, assetId: pick.assetId, label: pick.label ?? "", tempC: null };
+      } else if (v.widget?.type === "temperature") {
+        // t° фиксируем для атрибуции (§10) вне зависимости от того, попали ли в порог.
+        const tempC = freshTempFor(v.widget);
+        const pick = selectByTemp(v.widget);
+        if (pick) return { url: pick.url, kind: pick.kind, fit: item.fit, assetId: pick.assetId, label: pick.label ?? "", tempC };
+        return { url: v.url, kind: v.kind, fit: item.fit, assetId: v.assetId, label: "", tempC };
+      }
+      return { url: v.url, kind: v.kind, fit: item.fit, assetId: v.assetId, label: "", tempC: null };
     }
-    return { url: item.url, kind: item.kind, fit: item.fit };
+    return { url: item.url, kind: item.kind, fit: item.fit, assetId: item.assetId, label: "", tempC: null };
   }
 
   // currentAlpha — альфа-слои креатива с выбранной по циклу версией каждого слоя

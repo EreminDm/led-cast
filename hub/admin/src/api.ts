@@ -1,4 +1,4 @@
-import type { Asset, Campaign, HubSettings, HubTime, Partner, Player, PlayerCalendar, PlayerOccupancy, PlayerZone, ProvisionBundle, RuntimeView, SyncState, ValidateReport } from "./types";
+import type { Asset, Campaign, HubSettings, HubTime, Partner, Player, PlayerCalendar, PlayerOccupancy, PlayerZone, ProvisionBundle, RuntimeView, SyncState, ValidateReport, WidgetTypeInfo } from "./types";
 
 /** j<T> — универсальный обработчик fetch-ответа: выбрасывает Error при !ok,
  *  для 204 No Content возвращает undefined, иначе парсит тело как JSON. */
@@ -32,6 +32,12 @@ export const api = {
   provision: (id: string) => fetch(`/api/players/${enc(id)}/provision`).then(j<ProvisionBundle>),
   rotateToken: (id: string) =>
     fetch(`/api/players/${enc(id)}/rotate-token`, { method: "POST" }).then(j<ProvisionBundle>),
+
+  // Каталог типов виджетов (spec_14 §2, spec_15 §8)
+  widgets: () => fetch("/api/widgets").then(j<WidgetTypeInfo[]>),
+  // Текущая t° города для предпросмотра температурного виджета (spec_14 §7/§10)
+  weather: (city: string) =>
+    fetch(`/api/weather?city=${enc(city)}`).then(j<{ city: string; tempC: number; observedAt: string; source: string; stale: boolean }>),
 
   // Партнёры и их библиотеки (spec_6 §4.5/§7)
   partners: () => fetch("/api/partners").then(j<Partner[]>),

@@ -56,10 +56,10 @@ func TestCompilePlaylistOrderOverlayAndDate(t *testing.T) {
 	}
 	// v2-раскладка (spec_13 §8): legacy standard → одна базовая версия, без альфы;
 	// alpha_overlay → база + один local-слой placement=adzone (наследие overlay).
-	if len(i0.BaseVersions) != 1 || i0.BaseVersions[0] != "a1" || len(i0.Alpha) != 0 {
+	if len(i0.BaseVersions) != 1 || i0.BaseVersions[0].AssetID != "a1" || len(i0.Alpha) != 0 {
 		t.Fatalf("item#1 v2 (pepsi standard): base=%v alpha=%+v", i0.BaseVersions, i0.Alpha)
 	}
-	if len(i1.BaseVersions) != 1 || i1.BaseVersions[0] != "a2" {
+	if len(i1.BaseVersions) != 1 || i1.BaseVersions[0].AssetID != "a2" {
 		t.Fatalf("item#2 v2 base wrong: %v", i1.BaseVersions)
 	}
 	if len(i1.Alpha) != 1 || i1.Alpha[0].Placement != "adzone" ||

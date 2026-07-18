@@ -4,7 +4,9 @@ import { AssetCatalog } from "./assets";
 import { Analytics } from "./analytics";
 import { DEFAULT_COMPOSITION, RENDERER_VERSION } from "./config";
 import { WsClient } from "./ws";
+import { setWeather } from "./zones/widget";
 import type { Composition, Playlist } from "./types";
+import type { WeatherReading } from "./zones/protocol";
 
 // Renderer bootstrap (M2): каталог ассетов → дефолт-сцена → WS как источник истины.
 const root = document.getElementById("root");
@@ -86,6 +88,18 @@ ws = new WsClient({
   },
 });
 
+// Поллинг t° для температурного виджета (spec_14 §7/§8): backend отдаёт последние
+// известные t° (город экрана + фиксированные), рендерер кэширует и выбирает базу по
+// ним. Раз в 5 мин — t° меняется медленно; ошибка → сохраняем прежнее (офлайн).
+async function pollWeather() {
+  try {
+    const r = await fetch("/api/weather");
+    if (r.ok) setWeather((await r.json()) as WeatherReading[]);
+  } catch {
+    /* сохраняем прежние показания */
+  }
+}
+
 async function boot() {
   compositor.setComposition(DEFAULT_COMPOSITION); // мгновенная картинка (offline-first, §11)
   void analytics.init(); // подтянуть shotWidth/sampleEveryN (spec_5)
@@ -94,6 +108,8 @@ async function boot() {
   } catch (e) {
     console.warn("[ledcast] asset catalog refresh failed", e);
   }
+  void pollWeather();
+  window.setInterval(() => void pollWeather(), 5 * 60 * 1000);
   ws.connect();
 }
 

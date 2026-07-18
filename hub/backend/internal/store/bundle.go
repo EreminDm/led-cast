@@ -96,6 +96,82 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 		}
 		return out
 	}
+	// resolveWidget переводит виджет версии (hub asset IDs в слотах) в контент-адресный
+	// (spec_15 §5): ассеты окон → sha + добавление в манифест окна; окно с недоступным
+	// ассетом выпадает (плеер в это время играет базу версии). Виджет без доступных
+	// окон → nil (версия остаётся обычной).
+	resolveWidget := func(w *model.Widget) *model.PlanWidget {
+		if w == nil {
+			return nil
+		}
+		switch w.Type {
+		case model.WidgetTimeOfDay:
+			if w.TimeOfDay == nil {
+				return nil
+			}
+			var slots []model.PlanTimeSlot
+			for _, s := range w.TimeOfDay.Slots {
+				a := resolve(s.AssetID)
+				if a == nil || a.SHA256 == "" {
+					continue
+				}
+				addMedia(a)
+				slots = append(slots, model.PlanTimeSlot{
+					FromMin: s.FromMin, ToMin: s.ToMin, AssetSha: a.SHA256, Label: s.Label,
+				})
+			}
+			if len(slots) == 0 {
+				return nil
+			}
+			return &model.PlanWidget{Type: w.Type, TimeOfDay: &model.PlanTimeOfDayWidget{Slots: slots}}
+		case model.WidgetTemperature:
+			if w.Temperature == nil {
+				return nil
+			}
+			var ths []model.PlanTempThreshold
+			for _, t := range w.Temperature.Thresholds {
+				a := resolve(t.AssetID)
+				if a == nil || a.SHA256 == "" {
+					continue
+				}
+				addMedia(a)
+				ths = append(ths, model.PlanTempThreshold{AtOrAboveC: t.AtOrAboveC, AssetSha: a.SHA256, Label: t.Label})
+			}
+			if len(ths) == 0 {
+				return nil
+			}
+			return &model.PlanWidget{Type: w.Type, Temperature: &model.PlanTemperatureWidget{
+				CitySource:    w.Temperature.CitySource,
+				FixedCity:     w.Temperature.FixedCity,
+				Thresholds:    ths,
+				StaleAfterMin: w.Temperature.EffectiveStaleAfterMin(),
+				HysteresisC:   w.Temperature.HysteresisC,
+			}}
+		default:
+			return nil // неизвестный/неподдержанный тип в план не попадает
+		}
+	}
+	// resolveBaseVersions переводит версии базы в контент-адресные (spec_13 §8.2,
+	// spec_15 §5): assetId→sha + добавление в манифест; версии без доступного sha
+	// выпадают (фолбэк по подмножеству §9.5).
+	resolveBaseVersions := func(vs []model.CompiledBaseVersion) []model.PlanBaseVersion {
+		if len(vs) == 0 {
+			return nil
+		}
+		out := make([]model.PlanBaseVersion, 0, len(vs))
+		for _, v := range vs {
+			a := resolve(v.AssetID)
+			if a == nil || a.SHA256 == "" {
+				continue
+			}
+			addMedia(a)
+			out = append(out, model.PlanBaseVersion{AssetSha: a.SHA256, Widget: resolveWidget(v.Widget)})
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
 	// resolveAlpha переводит скомпилированные альфа-слои в контент-адресные
 	// (версии по sha); слои без единой доступной версии выпадают (spec_13 §9.5).
 	resolveAlpha := func(layers []model.CompiledAlpha) []model.PlanAlpha {
@@ -150,7 +226,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 			}
 			// v2 (spec_13 §8): версии базы + альфа-слои по sha; все sha уходят в
 			// манифест окна (§8.2). Legacy assetSha/overlaySha выше — зеркало (§8.3).
-			pi.BaseVersions = resolveShas(it.BaseVersions)
+			pi.BaseVersions = resolveBaseVersions(it.BaseVersions)
 			pi.Alpha = resolveAlpha(it.Alpha)
 			day.Playlist.Items = append(day.Playlist.Items, pi)
 		}

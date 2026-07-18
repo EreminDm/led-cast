@@ -12,7 +12,10 @@ import type {
   PlayerOccupancy,
   Quad,
   SlotBooking,
+  TempThreshold,
+  TimeSlot,
   ValidateReport,
+  Widget,
 } from "../types";
 import { Field } from "./Players";
 
@@ -519,10 +522,10 @@ function CampaignForm({
     set(c.endDate && startDate > c.endDate ? { startDate, endDate: startDate } : { startDate });
   const setEnd = (endDate: string) => set(endDate < c.startDate ? { endDate: c.startDate } : { endDate });
 
-  // Готовность креатива зеркалит серверный ValidateCreative (spec_13 §12).
+  // Готовность креатива зеркалит серверный ValidateCreative (spec_13 §12, spec_15 §3).
   const creativeReady =
     cr.base.length > 0 &&
-    cr.base.every((v) => v.assetId) &&
+    cr.base.every((v) => v.assetId && widgetValid(v.widget)) &&
     cr.alpha.every((l) =>
       l.source === "api"
         ? true
@@ -626,7 +629,7 @@ function CampaignForm({
         <div className="grid lg:grid-cols-2 gap-4">
           <div className="space-y-2">
             <div className="text-xs text-white/60">Базовый ролик · версии (ротация по циклам, §5)</div>
-            <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} onChange={(base) => setCreative({ base, durSec: shortestBaseDur(base, assets) })} />
+            <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} withWidget onChange={(base) => setCreative({ base, durSec: shortestBaseDur(base, assets) })} />
             <div className="grid grid-cols-2 gap-2 pt-1">
               <label className="text-[11px] text-white/40">Fit
                 <select className="input mt-0.5" value={cr.fit} onChange={(e) => setCreative({ fit: e.target.value })}>
@@ -661,31 +664,190 @@ function CampaignForm({
 
 // VersionRows — версии элемента (база или local-альфа-слой) с +/− (spec_13 §5/§11.3).
 // Порядок строк = порядок ротации по циклам. Последнюю строку убрать нельзя (нужна ≥1).
-function VersionRows({ versions, assets, partnerReady, onChange }: {
+// withWidget (только для базы, spec_15 §5): показывает «+ Виджет» на строке версии.
+function VersionRows({ versions, assets, partnerReady, onChange, withWidget }: {
   versions: CreativeVersion[];
   assets: Asset[];
   partnerReady: boolean;
   onChange: (v: CreativeVersion[]) => void;
+  withWidget?: boolean;
 }) {
   const setAt = (i: number, patch: Partial<CreativeVersion>) => onChange(versions.map((v, j) => (j === i ? { ...v, ...patch } : v)));
   const add = () => onChange([...versions, { assetId: "" }]);
   const del = (i: number) => onChange(versions.filter((_, j) => j !== i));
+  const addWidget = (i: number, type: "time_of_day" | "temperature") =>
+    setAt(i, {
+      widget:
+        type === "time_of_day"
+          ? { type, timeOfDay: { slots: [{ fromMin: 360, toMin: 720, assetId: "" }] } }
+          : { type, temperature: { citySource: "screen", staleAfterMin: 60, thresholds: [{ atOrAboveC: 20, assetId: "" }] } },
+    });
   return (
     <div className="space-y-1">
       {versions.map((v, i) => (
-        <div key={i} className="flex items-center gap-1">
-          <span className="text-white/30 text-[11px] w-4 tabular-nums text-right">{i + 1}</span>
-          <select className="input flex-1 text-xs" disabled={!partnerReady} value={v.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
-            <option value="">{assets.length ? "— файл —" : "нет файлов"}</option>
-            {assets.map((a) => (
-              <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
-            ))}
-          </select>
-          <input className="input w-14 text-xs" placeholder="RU" title="ярлык версии (язык)" value={v.label ?? ""} onChange={(e) => setAt(i, { label: e.target.value })} />
-          <button className="btn-ghost px-2" title="убрать версию" disabled={versions.length <= 1} onClick={() => del(i)}>−</button>
+        <div key={i} className="space-y-1">
+          <div className="flex items-center gap-1">
+            <span className="text-white/30 text-[11px] w-4 tabular-nums text-right">{i + 1}</span>
+            <select className="input flex-1 text-xs" disabled={!partnerReady} value={v.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
+              <option value="">{assets.length ? "— файл —" : "нет файлов"}</option>
+              {assets.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
+              ))}
+            </select>
+            <input className="input w-14 text-xs" placeholder="RU" title="ярлык версии (язык)" value={v.label ?? ""} onChange={(e) => setAt(i, { label: e.target.value })} />
+            {withWidget && !v.widget && (
+              <select
+                className="input w-[7.5rem] text-[11px]"
+                title="повесить виджет на эту версию"
+                disabled={!partnerReady}
+                value=""
+                onChange={(e) => e.target.value && addWidget(i, e.target.value as "time_of_day" | "temperature")}
+              >
+                <option value="">+ Виджет</option>
+                <option value="time_of_day">по времени</option>
+                <option value="temperature">по погоде</option>
+              </select>
+            )}
+            <button className="btn-ghost px-2" title="убрать версию" disabled={versions.length <= 1} onClick={() => del(i)}>−</button>
+          </div>
+          {withWidget && v.widget?.type === "time_of_day" && (
+            <TimeWidgetEditor
+              widget={v.widget}
+              baseAssetId={v.assetId}
+              assets={assets}
+              partnerReady={partnerReady}
+              onChange={(widget) => setAt(i, { widget })}
+              onRemove={() => setAt(i, { widget: undefined })}
+            />
+          )}
+          {withWidget && v.widget?.type === "temperature" && (
+            <TempWidgetEditor
+              widget={v.widget}
+              baseAssetId={v.assetId}
+              assets={assets}
+              partnerReady={partnerReady}
+              onChange={(widget) => setAt(i, { widget })}
+              onRemove={() => setAt(i, { widget: undefined })}
+            />
+          )}
         </div>
       ))}
       <button className="btn-ghost text-[11px]" disabled={!partnerReady} onClick={add}>+ версия</button>
+    </div>
+  );
+}
+
+// --- time_of_day-виджет: редактор окон на строке версии (spec_15 §9) ---
+const MAX_TIME_SLOTS = 8; // = model.WidgetMaxTimeSlots
+
+// hhmm ↔ минуты от полуночи для <input type="time">.
+const minToHHMM = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const hhmmToMin = (s: string): number => {
+  const [h, m] = s.split(":").map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+// Активно ли окно в минуту now (полуинтервал [from,to) + переход через полночь).
+const slotContains = (s: TimeSlot, now: number): boolean =>
+  s.fromMin === s.toMin ? false : s.fromMin < s.toMin ? now >= s.fromMin && now < s.toMin : now >= s.fromMin || now < s.toMin;
+// Индексы попарно пересекающихся окон (с учётом полуночи) — для подсветки.
+function overlappingSlots(slots: TimeSlot[]): Set<number> {
+  const bad = new Set<number>();
+  const ivs = slots.flatMap((s, i) =>
+    s.fromMin === s.toMin ? [] : s.fromMin < s.toMin ? [{ a: s.fromMin, b: s.toMin, i }] : [{ a: s.fromMin, b: 1440, i }, { a: 0, b: s.toMin, i }],
+  );
+  for (let x = 0; x < ivs.length; x++)
+    for (let y = x + 1; y < ivs.length; y++)
+      if (ivs[x].i !== ivs[y].i && ivs[x].a < ivs[y].b && ivs[y].a < ivs[x].b) {
+        bad.add(ivs[x].i);
+        bad.add(ivs[y].i);
+      }
+  return bad;
+}
+
+const MAX_THRESHOLDS = 5; // = model.WidgetMaxThresholds
+
+// widgetValid — структурная готовность виджета версии (spec_14 §3 / spec_15 §3).
+// Пусто/нет виджета → ок.
+function widgetValid(w?: Widget): boolean {
+  if (!w) return true;
+  if (w.type === "time_of_day") {
+    const slots = w.timeOfDay?.slots ?? [];
+    if (slots.length === 0 || slots.length > MAX_TIME_SLOTS) return false;
+    if (!slots.every((s) => s.assetId && s.fromMin !== s.toMin)) return false;
+    return overlappingSlots(slots).size === 0;
+  }
+  if (w.type === "temperature") {
+    const t = w.temperature;
+    if (!t) return false;
+    if (t.citySource === "fixed" && !t.fixedCity?.trim()) return false;
+    const th = t.thresholds;
+    if (th.length === 0 || th.length > MAX_THRESHOLDS) return false;
+    if (!th.every((x) => x.assetId)) return false;
+    // строго по возрастанию atOrAboveC
+    return th.every((x, i) => i === 0 || x.atOrAboveC > th[i - 1].atOrAboveC);
+  }
+  return false;
+}
+
+function TimeWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange, onRemove }: {
+  widget: Widget;
+  baseAssetId: string;
+  assets: Asset[];
+  partnerReady: boolean;
+  onChange: (w: Widget) => void;
+  onRemove: () => void;
+}) {
+  const slots = widget.timeOfDay?.slots ?? [];
+  const setSlots = (next: TimeSlot[]) => onChange({ type: "time_of_day", timeOfDay: { slots: next } });
+  const setAt = (i: number, patch: Partial<TimeSlot>) => setSlots(slots.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  // Автосортировка по началу окна применяется при изменении времени.
+  const sortByStart = (next: TimeSlot[]) => [...next].sort((a, b) => a.fromMin - b.fromMin);
+  const add = () => setSlots([...slots, { fromMin: 720, toMin: 1080, assetId: "" }]);
+  const del = (i: number) => setSlots(slots.filter((_, j) => j !== i));
+  const bad = overlappingSlots(slots);
+  const baseName = assets.find((a) => a.id === baseAssetId)?.name ?? "базовый ролик";
+
+  // Живой предпросмотр: что сыграет прямо сейчас (местное время браузера, spec_15 §9).
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const hit = slots.find((s) => s.assetId && slotContains(s, nowMin));
+  const nowName = hit ? assets.find((a) => a.id === hit.assetId)?.name ?? "ролик окна" : baseName;
+
+  return (
+    <div className="ml-5 rounded border border-sky-500/30 bg-sky-500/5 p-2 space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium text-sky-300">Виджет: ротация по времени</span>
+        <button className="btn-ghost px-2 text-[11px]" title="убрать виджет с версии" onClick={onRemove}>убрать виджет</button>
+      </div>
+      <p className="text-[10px] text-white/40">
+        Вне окон играет базовый ролик версии ({baseName}). Время — местное для каждого экрана. Всё в одном слоте.
+      </p>
+      {slots.map((s, i) => {
+        const overnight = s.fromMin > s.toMin;
+        return (
+          <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-red-500/15" : ""}`}>
+            <input type="time" className="input text-xs w-[5.5rem]" value={minToHHMM(s.fromMin)} disabled={!partnerReady}
+              onChange={(e) => setSlots(sortByStart(slots.map((x, j) => (j === i ? { ...x, fromMin: hhmmToMin(e.target.value) } : x))))} />
+            <span className="text-white/30 text-[11px]">–</span>
+            <input type="time" className="input text-xs w-[5.5rem]" value={minToHHMM(s.toMin)} disabled={!partnerReady}
+              onChange={(e) => setAt(i, { toMin: hhmmToMin(e.target.value) })} />
+            <select className="input flex-1 text-xs" disabled={!partnerReady} value={s.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
+              <option value="">{assets.length ? "— ролик —" : "нет файлов"}</option>
+              {assets.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>
+              ))}
+            </select>
+            <input className="input w-14 text-xs" placeholder="Утро" title="ярлык окна" value={s.label ?? ""} onChange={(e) => setAt(i, { label: e.target.value })} />
+            {overnight && <span className="text-[10px] text-amber-400/80" title="окно оборачивается через полночь">↻</span>}
+            <button className="btn-ghost px-2" title="убрать окно" disabled={slots.length <= 1} onClick={() => del(i)}>−</button>
+          </div>
+        );
+      })}
+      {bad.size > 0 && <p className="text-[10px] text-red-400">Окна пересекаются — разведите по времени.</p>}
+      <div className="flex items-center justify-between">
+        <button className="btn-ghost text-[11px]" disabled={!partnerReady || slots.length >= MAX_TIME_SLOTS} onClick={add}>+ окно</button>
+        <span className="text-[10px] text-white/40">сейчас {minToHHMM(nowMin)} → {nowName}</span>
+      </div>
     </div>
   );
 }
@@ -861,6 +1023,106 @@ function RegionCanvas({ regions, refW, refH, onChange }: {
         </g>
       ))}
     </svg>
+  );
+}
+
+// --- temperature-виджет: редактор порогов на строке версии (spec_14 §10) ---
+
+// thresholdsAscending — индексы порогов, нарушающих строгое возрастание (для подсветки).
+function badThresholds(ths: TempThreshold[]): Set<number> {
+  const bad = new Set<number>();
+  ths.forEach((x, i) => {
+    if (i > 0 && x.atOrAboveC <= ths[i - 1].atOrAboveC) {
+      bad.add(i);
+      bad.add(i - 1);
+    }
+  });
+  return bad;
+}
+
+function TempWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange, onRemove }: {
+  widget: Widget;
+  baseAssetId: string;
+  assets: Asset[];
+  partnerReady: boolean;
+  onChange: (w: Widget) => void;
+  onRemove: () => void;
+}) {
+  const t = widget.temperature ?? { citySource: "screen" as const, staleAfterMin: 60, thresholds: [] };
+  const ths = t.thresholds;
+  const patch = (p: Partial<typeof t>) => onChange({ type: "temperature", temperature: { ...t, ...p } });
+  const setTh = (i: number, p: Partial<TempThreshold>) => patch({ thresholds: ths.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  const sortByTemp = (next: TempThreshold[]) => [...next].sort((a, b) => a.atOrAboveC - b.atOrAboveC);
+  const addTh = () => patch({ thresholds: [...ths, { atOrAboveC: (ths.at(-1)?.atOrAboveC ?? 15) + 5, assetId: "" }] });
+  const delTh = (i: number) => patch({ thresholds: ths.filter((_, j) => j !== i) });
+  const bad = badThresholds(ths);
+  const baseName = assets.find((a) => a.id === baseAssetId)?.name ?? "базовый ролик";
+
+  // Живой предпросмотр текущей t° города (spec_14 §10): дёргаем хаб GET /api/weather.
+  const [temp, setTemp] = useState<number | null>(null);
+  const [tempErr, setTempErr] = useState("");
+  const previewCity = t.citySource === "fixed" ? (t.fixedCity ?? "").trim() : "";
+  const fetchTemp = async () => {
+    setTempErr("");
+    setTemp(null);
+    try {
+      const r = await api.weather(previewCity);
+      setTemp(r.tempC);
+    } catch (e) {
+      setTempErr(parseApiError(e).message);
+    }
+  };
+  // Какой ролик сыграет при temp (правило §3).
+  const picked = temp == null ? null : ths.filter((x) => x.assetId && x.atOrAboveC <= temp).sort((a, b) => b.atOrAboveC - a.atOrAboveC)[0];
+  const pickedName = temp == null ? "" : picked ? assets.find((a) => a.id === picked.assetId)?.name ?? "ролик" : baseName;
+
+  return (
+    <div className="ml-5 rounded border border-orange-500/30 bg-orange-500/5 p-2 space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium text-orange-300">Виджет: по температуре</span>
+        <button className="btn-ghost px-2 text-[11px]" title="убрать виджет с версии" onClick={onRemove}>убрать виджет</button>
+      </div>
+      <p className="text-[10px] text-white/40">
+        Ниже первого порога / при неизвестной t° играет базовый ролик версии ({baseName}). Температура — уличная в городе экрана.
+      </p>
+      <div className="flex items-center gap-2 text-[11px]">
+        <span className="text-white/50">Город:</span>
+        <label className="flex items-center gap-1"><input type="radio" checked={t.citySource === "screen"} onChange={() => patch({ citySource: "screen" })} /> по экрану</label>
+        <label className="flex items-center gap-1"><input type="radio" checked={t.citySource === "fixed"} onChange={() => patch({ citySource: "fixed" })} /> фиксированный</label>
+        {t.citySource === "fixed" && (
+          <input className="input w-28 text-xs" placeholder="Алматы" value={t.fixedCity ?? ""} onChange={(e) => patch({ fixedCity: e.target.value })} />
+        )}
+      </div>
+      {ths.map((x, i) => (
+        <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-red-500/15" : ""}`}>
+          <span className="text-white/40 text-[11px]">t° ≥</span>
+          <input type="number" className="input w-16 text-xs" value={x.atOrAboveC}
+            onChange={(e) => patch({ thresholds: sortByTemp(ths.map((y, j) => (j === i ? { ...y, atOrAboveC: Number(e.target.value) } : y))) })} disabled={!partnerReady} />
+          <span className="text-white/40 text-[11px]">°C →</span>
+          <select className="input flex-1 text-xs" disabled={!partnerReady} value={x.assetId} onChange={(e) => setTh(i, { assetId: e.target.value })}>
+            <option value="">{assets.length ? "— ролик —" : "нет файлов"}</option>
+            {assets.map((a) => (<option key={a.id} value={a.id}>{a.name} ({a.kind})</option>))}
+          </select>
+          <input className="input w-14 text-xs" placeholder="Жара" title="ярлык порога" value={x.label ?? ""} onChange={(e) => setTh(i, { label: e.target.value })} />
+          <button className="btn-ghost px-2" title="убрать порог" disabled={ths.length <= 1} onClick={() => delTh(i)}>−</button>
+        </div>
+      ))}
+      {bad.size > 0 && <p className="text-[10px] text-red-400">Пороги должны строго возрастать.</p>}
+      <div className="flex items-center justify-between">
+        <button className="btn-ghost text-[11px]" disabled={!partnerReady || ths.length >= MAX_THRESHOLDS} onClick={addTh}>+ порог</button>
+        <div className="flex items-center gap-2 text-[10px] text-white/40">
+          {t.citySource === "screen" ? (
+            <span>t° берётся из города каждого экрана</span>
+          ) : (
+            <>
+              <button className="btn-ghost px-2 text-[10px]" disabled={!previewCity} onClick={() => void fetchTemp()}>показать t° сейчас</button>
+              {tempErr && <span className="text-red-400">{tempErr}</span>}
+              {temp != null && <span>сейчас {temp}° → {pickedName}</span>}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -102,6 +102,43 @@ func TestRetentionDeletesOldAndShots(t *testing.T) {
 	}
 }
 
+// TestPlayedLabelRoundTrip — spec_14 §8 / spec_15 §10: атрибуция сыгравшего окна/
+// порога (played_label) и t° на момент показа (played_temp_c) сохраняются и
+// возвращаются в ListPlays.
+func TestPlayedLabelRoundTrip(t *testing.T) {
+	st := openTemp(t)
+	now := time.Now().UTC()
+	temp := 27.5
+	if _, err := st.CreatePlayEvent(model.PlayEvent{
+		PlayerID: "p", AssetID: "hot", AssetName: "hot.mp4", PlayedLabel: "Жара", PlayedTempC: &temp, StartedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Событие без t° (не темп-виджет) — played_temp_c остаётся NULL.
+	if _, err := st.CreatePlayEvent(model.PlayEvent{PlayerID: "p", AssetID: "base", AssetName: "base.mp4", StartedAt: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ListPlays(PlayFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hot, base *model.PlayEvent
+	for i := range got {
+		switch got[i].AssetName {
+		case "hot.mp4":
+			hot = &got[i]
+		case "base.mp4":
+			base = &got[i]
+		}
+	}
+	if hot == nil || hot.PlayedLabel != "Жара" || hot.PlayedTempC == nil || *hot.PlayedTempC != 27.5 {
+		t.Fatalf("temp attribution round-trip: %+v", hot)
+	}
+	if base == nil || base.PlayedTempC != nil {
+		t.Fatalf("nil temp must stay nil: %+v", base)
+	}
+}
+
 func TestListPlaysFilterByName(t *testing.T) {
 	st := openTemp(t)
 	now := time.Now().UTC()

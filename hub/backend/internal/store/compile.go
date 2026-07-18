@@ -72,7 +72,7 @@ func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, 
 			}
 		}
 		model.NormalizeCreative(&cr)
-		it.BaseVersions = versionAssetIDs(cr.Base)
+		it.BaseVersions = compiledBaseVersions(cr.Base)
 		it.Alpha = compiledAlphaLayers(cr.Alpha)
 		it.PartnerID = partnerID
 		it.ContractSlotID = contract
@@ -82,6 +82,26 @@ func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, 
 		pl.Items = append(pl.Items, it)
 	}
 	return pl, rows.Err()
+}
+
+// compiledBaseVersions раскладывает версии базы в скомпилированные (spec_13 §8,
+// spec_15 §5): непустые assetId в порядке ротации + опциональный виджет версии
+// (ассеты слотов резолвятся в sha в бандле). Версии с пустым assetId пропускаются.
+func compiledBaseVersions(vs []model.CreativeVersion) []model.CompiledBaseVersion {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make([]model.CompiledBaseVersion, 0, len(vs))
+	for _, v := range vs {
+		if v.AssetID == "" {
+			continue
+		}
+		out = append(out, model.CompiledBaseVersion{AssetID: v.AssetID, Widget: v.Widget})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // versionAssetIDs выбирает непустые assetId версий в порядке ротации (spec_13 §5).

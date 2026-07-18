@@ -22,6 +22,7 @@ import (
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/playerapi"
 	"ledcasthub/internal/store"
+	"ledcasthub/internal/weatherclient"
 )
 
 // version проставляется через -ldflags при сборке; по умолчанию dev.
@@ -47,6 +48,7 @@ func main() {
 	reportMin := flag.Duration("report-min-interval", 5*time.Second, "мин. интервал между репортами одного плеера — rate-cap (spec_7.9 §5)")
 	natsPublicURL := flag.String("nats-public-url", "", "публичный URL брокера для конфига плеера в /provision (spec_7.9 §4.1); пусто = значение --nats-url")
 	natsCredsDir := flag.String("nats-creds-dir", os.Getenv("LEDCAST_NATS_CREDS_DIR"), "каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём")
+	weatherURL := flag.String("weather-url", os.Getenv("WEATHER_URL"), "URL weather-сервиса для температурного виджета (spec_14 §7), напр. http://weather:8090; пусто = фича выключена")
 	flag.Parse()
 
 	// natsPublicURL по умолчанию совпадает с адресом, к которому подключается сам
@@ -130,6 +132,7 @@ func main() {
 		ReportMin:     *reportMin,
 		NATSPublicURL: *natsPublicURL,
 		NATSCredsDir:  *natsCredsDir,
+		Weather:       weatherclient.New(*weatherURL),
 	})
 
 	srv := &http.Server{

@@ -100,10 +100,16 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 			return fail(err.Error())
 		}
 		// Креатив v2 (spec_13 §8.2): доставляем ВСЕ версии базы и local-альфа-слоёв,
-		// а не только legacy-зеркало Base[0]/Alpha[0].
-		for _, id := range it.BaseVersions {
-			if err := ensure(id); err != nil {
+		// а не только legacy-зеркало Base[0]/Alpha[0]. spec_15 §5: плюс ассеты окон
+		// виджета каждой версии.
+		for _, v := range it.BaseVersions {
+			if err := ensure(v.AssetID); err != nil {
 				return fail(err.Error())
+			}
+			for _, id := range widgetAssetIDs(v.Widget) {
+				if err := ensure(id); err != nil {
+					return fail(err.Error())
+				}
 			}
 		}
 		for _, l := range it.Alpha {
@@ -131,7 +137,8 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 			item.Overlay = idmap[it.Overlay]
 		}
 		// v2 (spec_13 §9): версии базы + альфа-слои по player asset_id (ремап через idmap).
-		item.BaseVersions = mapIDs(idmap, it.BaseVersions)
+		// spec_15 §5: виджет версии ремапится вместе с ассетами окон.
+		item.BaseVersions = mapBaseVersions(idmap, it.BaseVersions)
 		for _, l := range it.Alpha {
 			item.Alpha = append(item.Alpha, playerapi.PlaylistAlphaDTO{
 				Placement: l.Placement,
@@ -185,6 +192,101 @@ func mapIDs(idmap map[string]string, hubIDs []string) []string {
 		return nil
 	}
 	return out
+}
+
+// widgetAssetIDs — hub asset ID всех окон/порогов виджета версии (spec_14/15 §5) для
+// доставки push-путём; nil-виджет/неизвестный тип → пусто.
+func widgetAssetIDs(w *model.Widget) []string {
+	if w == nil {
+		return nil
+	}
+	var out []string
+	if w.Type == model.WidgetTimeOfDay && w.TimeOfDay != nil {
+		for _, s := range w.TimeOfDay.Slots {
+			if s.AssetID != "" {
+				out = append(out, s.AssetID)
+			}
+		}
+	}
+	if w.Type == model.WidgetTemperature && w.Temperature != nil {
+		for _, t := range w.Temperature.Thresholds {
+			if t.AssetID != "" {
+				out = append(out, t.AssetID)
+			}
+		}
+	}
+	return out
+}
+
+// mapBaseVersions ремапит версии базы в player asset_id (spec_13 §9, spec_15 §5):
+// база + виджет с ассетами окон. Версии без доставленного ассета выпадают; окна с
+// недоставленным ассетом выпадают (плеер в это время играет базу).
+func mapBaseVersions(idmap map[string]string, vs []model.CompiledBaseVersion) []playerapi.BaseVersionDTO {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make([]playerapi.BaseVersionDTO, 0, len(vs))
+	for _, v := range vs {
+		pid := idmap[v.AssetID]
+		if pid == "" {
+			continue
+		}
+		out = append(out, playerapi.BaseVersionDTO{AssetID: pid, Widget: mapWidget(idmap, v.Widget)})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// mapWidget ремапит виджет версии в player asset_id (spec_14/15 §5). Окна/пороги с
+// недоставленным ассетом выпадают; виджет без слотов → nil.
+func mapWidget(idmap map[string]string, w *model.Widget) *playerapi.WidgetDTO {
+	if w == nil {
+		return nil
+	}
+	switch w.Type {
+	case model.WidgetTimeOfDay:
+		if w.TimeOfDay == nil {
+			return nil
+		}
+		var slots []playerapi.TimeSlotDTO
+		for _, s := range w.TimeOfDay.Slots {
+			pid := idmap[s.AssetID]
+			if pid == "" {
+				continue
+			}
+			slots = append(slots, playerapi.TimeSlotDTO{FromMin: s.FromMin, ToMin: s.ToMin, AssetID: pid, Label: s.Label})
+		}
+		if len(slots) == 0 {
+			return nil
+		}
+		return &playerapi.WidgetDTO{Type: string(w.Type), TimeOfDay: &playerapi.TimeOfDayWidgetDTO{Slots: slots}}
+	case model.WidgetTemperature:
+		if w.Temperature == nil {
+			return nil
+		}
+		var ths []playerapi.TempThresholdDTO
+		for _, t := range w.Temperature.Thresholds {
+			pid := idmap[t.AssetID]
+			if pid == "" {
+				continue
+			}
+			ths = append(ths, playerapi.TempThresholdDTO{AtOrAboveC: t.AtOrAboveC, AssetID: pid, Label: t.Label})
+		}
+		if len(ths) == 0 {
+			return nil
+		}
+		return &playerapi.WidgetDTO{Type: string(w.Type), Temperature: &playerapi.TemperatureWidgetDTO{
+			CitySource:    w.Temperature.CitySource,
+			FixedCity:     w.Temperature.FixedCity,
+			Thresholds:    ths,
+			StaleAfterMin: w.Temperature.EffectiveStaleAfterMin(),
+			HysteresisC:   w.Temperature.HysteresisC,
+		}}
+	default:
+		return nil
+	}
 }
 
 // toQuadDTOs переводит области альфы (px панели) в DTO плеера (spec_13 §6.2).

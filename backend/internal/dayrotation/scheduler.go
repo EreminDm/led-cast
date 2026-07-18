@@ -212,6 +212,75 @@ func (s *Scheduler) buildDayPlaylist(day hubagent.PlanDay) (model.Playlist, bool
 		}
 		return out
 	}
+	// resolveWidget переводит виджет версии (sha в окнах) в локальный (asset_id),
+	// пропуская окна без файла на диске (spec_15 §5; плеер в это время играет базу).
+	// Виджет без доступных окон → nil (версия остаётся обычной).
+	resolveWidget := func(w *hubagent.PlanWidget) *model.PlaylistWidget {
+		if w == nil {
+			return nil
+		}
+		switch w.Type {
+		case model.WidgetTimeOfDay:
+			if w.TimeOfDay == nil {
+				return nil
+			}
+			var slots []model.PlaylistTimeSlot
+			for _, sl := range w.TimeOfDay.Slots {
+				id, ok := s.cfg.Media.ResolveSlot(sl.AssetSha)
+				if !ok {
+					continue
+				}
+				slots = append(slots, model.PlaylistTimeSlot{FromMin: sl.FromMin, ToMin: sl.ToMin, AssetID: id, Label: sl.Label})
+			}
+			if len(slots) == 0 {
+				return nil
+			}
+			return &model.PlaylistWidget{Type: w.Type, TimeOfDay: &model.PlaylistTimeOfDayWidget{TZ: w.TimeOfDay.TZ, Slots: slots}}
+		case model.WidgetTemperature:
+			if w.Temperature == nil {
+				return nil
+			}
+			var ths []model.PlaylistTempThreshold
+			for _, t := range w.Temperature.Thresholds {
+				id, ok := s.cfg.Media.ResolveSlot(t.AssetSha)
+				if !ok {
+					continue
+				}
+				ths = append(ths, model.PlaylistTempThreshold{AtOrAboveC: t.AtOrAboveC, AssetID: id, Label: t.Label})
+			}
+			if len(ths) == 0 {
+				return nil
+			}
+			return &model.PlaylistWidget{Type: w.Type, Temperature: &model.PlaylistTemperatureWidget{
+				CitySource:    w.Temperature.CitySource,
+				FixedCity:     w.Temperature.FixedCity,
+				Thresholds:    ths,
+				StaleAfterMin: w.Temperature.StaleAfterMin,
+				HysteresisC:   w.Temperature.HysteresisC,
+			}}
+		default:
+			return nil
+		}
+	}
+	// resolveBaseVersions переводит версии базы (sha) в локальные (asset_id) + виджет
+	// (spec_13 §5, spec_15 §5), пропуская версии без файла на диске (фолбэк §9.5).
+	resolveBaseVersions := func(vs []hubagent.PlanBaseVersion) []model.PlaylistBaseVersion {
+		if len(vs) == 0 {
+			return nil
+		}
+		out := make([]model.PlaylistBaseVersion, 0, len(vs))
+		for _, v := range vs {
+			id, ok := s.cfg.Media.ResolveSlot(v.AssetSha)
+			if !ok {
+				continue
+			}
+			out = append(out, model.PlaylistBaseVersion{AssetID: id, Widget: resolveWidget(v.Widget)})
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
 	items := make([]model.PlaylistItem, 0, len(day.Playlist.Items))
 	for _, it := range day.Playlist.Items {
 		assetID, ok := s.cfg.Media.ResolveSlot(it.AssetSha)
@@ -235,7 +304,7 @@ func (s *Scheduler) buildDayPlaylist(day hubagent.PlanDay) (model.Playlist, bool
 			pi.Overlay = ov
 		}
 		// Креатив v2 (spec_13 §9): версии базы + альфа-слои по локальным asset_id.
-		pi.BaseVersions = resolveVers(it.BaseVersions)
+		pi.BaseVersions = resolveBaseVersions(it.BaseVersions)
 		for _, l := range it.Alpha {
 			vers := resolveVers(l.Versions)
 			if len(vers) == 0 {
@@ -304,7 +373,25 @@ func signature(pl model.Playlist) string {
 		b.WriteByte('|')
 		b.WriteString(it.CreativeID)
 		b.WriteByte('|')
-		b.WriteString(strings.Join(it.BaseVersions, ","))
+		for _, v := range it.BaseVersions {
+			b.WriteString(v.AssetID)
+			// Виджет версии (spec_14/15 §5) в подписи → смена окон/порогов/роликов
+			// переактивирует день.
+			if w := v.Widget; w != nil && w.TimeOfDay != nil {
+				b.WriteString("~t:")
+				b.WriteString(w.TimeOfDay.TZ)
+				for _, sl := range w.TimeOfDay.Slots {
+					fmt.Fprintf(&b, ";%d-%d=%s", sl.FromMin, sl.ToMin, sl.AssetID)
+				}
+			}
+			if w := v.Widget; w != nil && w.Temperature != nil {
+				fmt.Fprintf(&b, "~c:%s/%s", w.Temperature.CitySource, w.Temperature.FixedCity)
+				for _, th := range w.Temperature.Thresholds {
+					fmt.Fprintf(&b, ";%.2f=%s", th.AtOrAboveC, th.AssetID)
+				}
+			}
+			b.WriteByte(',')
+		}
 		for _, l := range it.Alpha {
 			b.WriteByte('|')
 			b.WriteString(l.Placement)

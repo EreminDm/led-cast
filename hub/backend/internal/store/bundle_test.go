@@ -69,10 +69,10 @@ func TestCompileBundleShapeAndDedup(t *testing.T) {
 	}
 	// v2-контракт (spec_13 §8.1): версии базы по sha + альфа-слои. Pepsi — одна
 	// версия без альфы; Fanta — база + один local-слой placement=adzone.
-	if len(d0.Items[0].BaseVersions) != 1 || d0.Items[0].BaseVersions[0] != "sha-a1" || len(d0.Items[0].Alpha) != 0 {
+	if len(d0.Items[0].BaseVersions) != 1 || d0.Items[0].BaseVersions[0].AssetSha != "sha-a1" || len(d0.Items[0].Alpha) != 0 {
 		t.Fatalf("item0 v2: base=%v alpha=%+v", d0.Items[0].BaseVersions, d0.Items[0].Alpha)
 	}
-	if len(d0.Items[1].BaseVersions) != 1 || d0.Items[1].BaseVersions[0] != "sha-a2" {
+	if len(d0.Items[1].BaseVersions) != 1 || d0.Items[1].BaseVersions[0].AssetSha != "sha-a2" {
 		t.Fatalf("item1 v2 base: %v", d0.Items[1].BaseVersions)
 	}
 	if len(d0.Items[1].Alpha) != 1 || d0.Items[1].Alpha[0].Placement != "adzone" ||
@@ -145,7 +145,7 @@ func TestCompileBundleV2VersionsAndAlpha(t *testing.T) {
 		t.Fatalf("версии/слои не должны плодить слоты — один слот на позицию: %+v", b.Days)
 	}
 	it := b.Days[0].Playlist.Items[0]
-	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "sha-a1" || it.BaseVersions[1] != "sha-a3" {
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0].AssetSha != "sha-a1" || it.BaseVersions[1].AssetSha != "sha-a3" {
 		t.Fatalf("baseVersions (порядок ротации): %v", it.BaseVersions)
 	}
 	if len(it.Alpha) != 2 {
@@ -168,6 +168,126 @@ func TestCompileBundleV2VersionsAndAlpha(t *testing.T) {
 	}
 	if b.Revision == "" {
 		t.Fatal("revision empty")
+	}
+}
+
+// TestCompileBundleTimeWidget — spec_15 §5: у версии базы time_of_day-виджет.
+// Проверяет: (1) виджет доезжает до плана по sha; (2) ассеты окон в манифесте;
+// (3) окно с недоступным ассетом выпадает; (4) legacy-зеркало = база версии.
+func TestCompileBundleTimeWidget(t *testing.T) {
+	st := openTemp(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.SavePlayer(model.Player{ID: "pw", Name: "pw", Mode: model.PlayerModePull, AdSlots: 12}))
+	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(st.SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
+	must(st.SaveAsset(model.Asset{ID: "morning", PartnerID: "kro", Kind: "video", Name: "morning.mp4", Path: "lib/morning.mp4", SHA256: "sha-morning", Size: 90, DurSec: 8}))
+	// day-ролик НЕ загружаем в медиатеку → окно должно выпасть.
+
+	must(st.SaveCampaign(model.Campaign{
+		ID: "cw", Name: "Kro time", PartnerID: "kro", ContractSlotID: "K-1",
+		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
+		Creative: &model.Creative{
+			Fit: "cover",
+			Base: []model.CreativeVersion{{AssetID: "base", Widget: &model.Widget{
+				Type: model.WidgetTimeOfDay,
+				TimeOfDay: &model.TimeOfDayWidget{Slots: []model.TimeSlot{
+					{FromMin: 360, ToMin: 720, AssetID: "morning", Label: "Утро"},
+					{FromMin: 720, ToMin: 1080, AssetID: "missingDay"}, // нет в медиатеке → выпадает
+				}},
+			}}},
+		},
+		Targets: []model.CampaignTarget{{PlayerID: "pw", SlotPos: 2}},
+	}))
+
+	b, err := st.CompileBundle("pw", "2026-07-15", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := b.Days[0].Playlist.Items[0]
+	if len(it.BaseVersions) != 1 || it.BaseVersions[0].AssetSha != "sha-base" {
+		t.Fatalf("base version: %+v", it.BaseVersions)
+	}
+	w := it.BaseVersions[0].Widget
+	if w == nil || w.Type != model.WidgetTimeOfDay || w.TimeOfDay == nil {
+		t.Fatalf("widget missing: %+v", w)
+	}
+	if len(w.TimeOfDay.Slots) != 1 || w.TimeOfDay.Slots[0].AssetSha != "sha-morning" ||
+		w.TimeOfDay.Slots[0].FromMin != 360 || w.TimeOfDay.Slots[0].Label != "Утро" {
+		t.Fatalf("widget slots (missing window must drop): %+v", w.TimeOfDay.Slots)
+	}
+	if it.AssetSha != "sha-base" {
+		t.Fatalf("legacy mirror base: %q", it.AssetSha)
+	}
+	// Манифест: база + ролик утреннего окна (day-ролик недоступен, не качаем).
+	if len(b.Media) != 2 {
+		t.Fatalf("manifest want 2 (база + утро), got %d: %+v", len(b.Media), b.Media)
+	}
+}
+
+// TestCompileBundleTemperatureWidget — spec_14 §5: у версии базы температурный
+// виджет. Проверяет: (1) пороги доезжают до плана по sha + citySource; (2) ассеты
+// порогов в манифесте; (3) порог с недоступным ассетом выпадает; (4) staleAfterMin
+// получает дефолт; (5) сам сигнал t° в план не кладём.
+func TestCompileBundleTemperatureWidget(t *testing.T) {
+	st := openTemp(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.SavePlayer(model.Player{ID: "pt", Name: "pt", Mode: model.PlayerModePull, AdSlots: 12}))
+	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(st.SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
+	must(st.SaveAsset(model.Asset{ID: "warm", PartnerID: "kro", Kind: "video", Name: "warm.mp4", Path: "lib/warm.mp4", SHA256: "sha-warm", Size: 90, DurSec: 8}))
+	// hot-ролик НЕ загружаем → порог должен выпасть.
+
+	must(st.SaveCampaign(model.Campaign{
+		ID: "ct", Name: "Kro temp", PartnerID: "kro", ContractSlotID: "K-2",
+		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
+		Creative: &model.Creative{
+			Fit: "cover",
+			Base: []model.CreativeVersion{{AssetID: "base", Widget: &model.Widget{
+				Type: model.WidgetTemperature,
+				Temperature: &model.TemperatureWidget{
+					CitySource: model.CitySourceScreen,
+					Thresholds: []model.TempThreshold{
+						{AtOrAboveC: 20, AssetID: "warm", Label: "Тепло"},
+						{AtOrAboveC: 30, AssetID: "hot"}, // нет в медиатеке → выпадает
+					},
+				},
+			}}},
+		},
+		Targets: []model.CampaignTarget{{PlayerID: "pt", SlotPos: 2}},
+	}))
+
+	b, err := st.CompileBundle("pt", "2026-07-15", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := b.Days[0].Playlist.Items[0]
+	if len(it.BaseVersions) != 1 || it.BaseVersions[0].AssetSha != "sha-base" {
+		t.Fatalf("base version: %+v", it.BaseVersions)
+	}
+	w := it.BaseVersions[0].Widget
+	if w == nil || w.Type != model.WidgetTemperature || w.Temperature == nil {
+		t.Fatalf("temperature widget missing: %+v", w)
+	}
+	tw := w.Temperature
+	if tw.CitySource != model.CitySourceScreen || tw.StaleAfterMin != model.DefaultStaleAfterMin {
+		t.Fatalf("temperature meta: %+v", tw)
+	}
+	if len(tw.Thresholds) != 1 || tw.Thresholds[0].AssetSha != "sha-warm" ||
+		tw.Thresholds[0].AtOrAboveC != 20 || tw.Thresholds[0].Label != "Тепло" {
+		t.Fatalf("thresholds (missing must drop): %+v", tw.Thresholds)
+	}
+	if len(b.Media) != 2 {
+		t.Fatalf("manifest want 2 (база + тепло), got %d", len(b.Media))
 	}
 }
 

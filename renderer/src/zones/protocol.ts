@@ -29,6 +29,56 @@ export interface ResolvedVersion {
   kind: MediaKind;
 }
 
+// Резолвнутое окно time_of_day-виджета (spec_15 §5): ролик окна → URL + kind +
+// asset_id/ярлык (для атрибуции сыгравшего ролика, §10).
+export interface ResolvedTimeSlot {
+  fromMin: number;
+  toMin: number;
+  url: string;
+  kind: MediaKind;
+  assetId: string;
+  label?: string;
+}
+
+// Резолвнутый порог температурного виджета (spec_14 §5): ролик порога → URL + kind.
+export interface ResolvedTempThreshold {
+  atOrAboveC: number;
+  url: string;
+  kind: MediaKind;
+  assetId: string;
+  label?: string;
+}
+
+// Резолвнутый виджет версии (spec_14/15 §5): селектор ролика по сигналу; слоты уже с URL.
+export interface ResolvedWidget {
+  type: "time_of_day" | "temperature";
+  timeOfDay?: { tz?: string; slots: ResolvedTimeSlot[] };
+  temperature?: {
+    citySource: "screen" | "fixed";
+    fixedCity?: string;
+    thresholds: ResolvedTempThreshold[];
+    staleAfterMin: number;
+    hysteresisC?: number;
+  };
+}
+
+// Показание погоды для рендерера (spec_14 §7/§8): t° города. screen=true — город экрана.
+export interface WeatherReading {
+  city: string;
+  tempC: number;
+  observedAt: string; // RFC3339
+  stale: boolean;
+  screen: boolean;
+}
+
+// Резолвнутая версия базы (spec_13 §5, spec_15 §5): базовый ролик версии + опц. виджет.
+export interface ResolvedBaseVersion {
+  assetId: string;
+  url: string;
+  kind: MediaKind;
+  widget?: ResolvedWidget;
+}
+
 // Резолвнутый альфа-слой креатива (spec_13 §6): расположение, геометрия и версии
 // (порядок = ротация по циклам §5).
 export interface ResolvedAlpha {
@@ -49,8 +99,9 @@ export interface ResolvedItem {
   overlayAssetId?: string;
   overlayTarget?: OverlayTarget;
   // Креатив v2 (spec_13): версии базового ролика (ротация по циклам) и альфа-слои.
-  // Пусто → играем legacy-поля url/kind + overlay (фолбэк §8.3).
-  baseVersions?: ResolvedVersion[];
+  // Пусто → играем legacy-поля url/kind + overlay (фолбэк §8.3). spec_15 §5: версия
+  // может нести виджет — селектор ролика по сигналу внутри версии.
+  baseVersions?: ResolvedBaseVersion[];
   alpha?: ResolvedAlpha[];
 }
 
@@ -87,6 +138,8 @@ export type ZoneMessage =
       slotIndex: number;
       durSec: number;
       overlayAssetId: string;
+      playedLabel: string; // ярлык окна/порога виджета (spec_14/15 §10), "" если нет
+      playedTempC: number | null; // t° на момент показа (spec_14 §8), null если не темп-виджет
     }
   | { source: "ledcast-zone"; type: "error"; zoneId: string; message: string }
   // На каждой смене элемента/цикла зона сообщает альфа-слои текущего креатива с уже

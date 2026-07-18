@@ -33,13 +33,15 @@ func (s *server) analyticsConfig(w http.ResponseWriter, _ *http.Request) {
 
 // registerPlayReq — тело POST /api/analytics/play (от renderer'а).
 type registerPlayReq struct {
-	ZoneID         string  `json:"zoneId"`
-	PlaylistID     string  `json:"playlistId"`
-	SlotIndex      int     `json:"slotIndex"`
-	AssetID        string  `json:"assetId"`
-	OverlayAssetID string  `json:"overlayAssetId"`
-	StartedAt      string  `json:"startedAt"`
-	DurationS      float64 `json:"durationS"`
+	ZoneID         string   `json:"zoneId"`
+	PlaylistID     string   `json:"playlistId"`
+	SlotIndex      int      `json:"slotIndex"`
+	AssetID        string   `json:"assetId"`
+	OverlayAssetID string   `json:"overlayAssetId"`
+	PlayedLabel    string   `json:"playedLabel"`
+	PlayedTempC    *float64 `json:"playedTempC"`
+	StartedAt      string   `json:"startedAt"`
+	DurationS      float64  `json:"durationS"`
 }
 
 // registerPlay — приём показа: backend резолвит плеер/имена/партнёра и пишет событие.
@@ -65,6 +67,8 @@ func (s *server) registerPlay(w http.ResponseWriter, r *http.Request) {
 		AssetName:      s.assetName(req.AssetID),
 		OverlayAssetID: req.OverlayAssetID,
 		OverlayName:    s.assetName(req.OverlayAssetID),
+		PlayedLabel:    req.PlayedLabel,
+		PlayedTempC:    req.PlayedTempC,
 		StartedAt:      started,
 		DurationS:      req.DurationS,
 		OK:             true,

@@ -151,6 +151,11 @@ func main() {
 	if agent != nil {
 		planSrc = agent
 	}
+	// Источник t° для температурного виджета (spec_14 §7) — тот же агент.
+	var weatherSrc api.WeatherSource
+	if agent != nil {
+		weatherSrc = agent
+	}
 	// Media-sync (spec_7.5) создаём до роутера — /api/plan/sync (spec_10) дёргает его
 	// «синхронизировать сейчас». Потребители OnPlan подключаются ниже, после сервера.
 	if *hubURL != "" {
@@ -177,6 +182,7 @@ func main() {
 		HubClock:              hubClock,
 		Plan:                  planSrc,
 		Syncer:                mediaSyncer,
+		Weather:               weatherSrc,
 		AnalyticsShotWidth:    *analyticsShotWidth,
 		AnalyticsSampleEveryN: *analyticsSampleEveryN,
 	})

@@ -105,6 +105,61 @@ type PlaylistAlpha struct {
 	Versions  []string `json:"versions"`          // asset_id версий; порядок = ротация
 }
 
+// PlaylistBaseVersion — версия базового ролика слота (spec_13 §9, spec_15 §5):
+// локальный asset_id + опциональный виджет версии (селектор ролика по сигналу).
+// Ключи зеркалят playerapi.BaseVersionDTO хаба (DisallowUnknownFields при приёме push).
+type PlaylistBaseVersion struct {
+	AssetID string          `json:"assetId"`
+	Widget  *PlaylistWidget `json:"widget,omitempty"`
+}
+
+// Типы виджетов версии (spec_14/15 §2). Значения совпадают с реестром хаба.
+const (
+	WidgetTemperature = "temperature" // spec_14
+	WidgetTimeOfDay   = "time_of_day" // spec_15
+)
+
+// PlaylistWidget — виджет версии (spec_14/15 §5): тип + типизированный конфиг.
+type PlaylistWidget struct {
+	Type        string                     `json:"type"`
+	TimeOfDay   *PlaylistTimeOfDayWidget   `json:"timeOfDay,omitempty"`
+	Temperature *PlaylistTemperatureWidget `json:"temperature,omitempty"`
+}
+
+// PlaylistTemperatureWidget — температурный виджет (spec_14 §3/§5): пороги по
+// локальному asset_id + источник города. База (ниже первого порога / t° неизвестна)
+// = asset_id версии.
+type PlaylistTemperatureWidget struct {
+	CitySource    string                  `json:"citySource"`
+	FixedCity     string                  `json:"fixedCity,omitempty"`
+	Thresholds    []PlaylistTempThreshold `json:"thresholds"`
+	StaleAfterMin int                     `json:"staleAfterMin"`
+	HysteresisC   float64                 `json:"hysteresisC,omitempty"`
+}
+
+// PlaylistTempThreshold — порог (spec_14 §3): t° ≥ AtOrAboveC → ролик по asset_id.
+type PlaylistTempThreshold struct {
+	AtOrAboveC float64 `json:"atOrAboveC"`
+	AssetID    string  `json:"assetId"`
+	Label      string  `json:"label,omitempty"`
+}
+
+// PlaylistTimeOfDayWidget — time_of_day-виджет (spec_15 §3/§5): окна + опц. таймзона
+// экрана (пусто → локаль плеера, §6).
+type PlaylistTimeOfDayWidget struct {
+	TZ    string             `json:"tz,omitempty"`
+	Slots []PlaylistTimeSlot `json:"slots"`
+}
+
+// PlaylistTimeSlot — окно виджета (spec_15 §3): полуинтервал [FromMin,ToMin) минут от
+// полуночи местного времени + ролик по локальному asset_id.
+type PlaylistTimeSlot struct {
+	FromMin int    `json:"fromMin"`
+	ToMin   int    `json:"toMin"`
+	AssetID string `json:"assetId"`
+	Label   string `json:"label,omitempty"`
+}
+
 // PlaylistItem — элемент плейлиста.
 type PlaylistItem struct {
 	AssetID string `json:"assetId"`
@@ -119,9 +174,10 @@ type PlaylistItem struct {
 	ContractSlotID string `json:"contractSlotId"` // id контрактного слота
 	// Креатив v2 (spec_13 §8/§9): версии базового ролика (asset_id, ротация по циклам)
 	// и альфа-слои. Поля assetId/overlay выше — зеркало Base[0]/Alpha[0] для фолбэка
-	// рендерера без v2 (§8.3). Пусто у legacy-плейлистов.
-	BaseVersions []string        `json:"baseVersions,omitempty"`
-	Alpha        []PlaylistAlpha `json:"alpha,omitempty"`
+	// рендерера без v2 (§8.3). Пусто у legacy-плейлистов. spec_15 §5: версия несёт
+	// опциональный виджет (селектор ролика по сигналу).
+	BaseVersions []PlaylistBaseVersion `json:"baseVersions,omitempty"`
+	Alpha        []PlaylistAlpha       `json:"alpha,omitempty"`
 }
 
 // AssetRefs — все ассеты слота (базовые версии + local-альфа-версии + legacy-зеркало)
@@ -137,8 +193,22 @@ func (it PlaylistItem) AssetRefs() []string {
 	}
 	add(it.AssetID)
 	add(it.Overlay)
-	for _, id := range it.BaseVersions {
-		add(id)
+	for _, v := range it.BaseVersions {
+		add(v.AssetID)
+		// Ассеты окон/порогов виджета версии (spec_14/15 §5) — тоже нужны на диске для
+		// мгновенного переключения по сигналу.
+		if v.Widget != nil {
+			if v.Widget.TimeOfDay != nil {
+				for _, s := range v.Widget.TimeOfDay.Slots {
+					add(s.AssetID)
+				}
+			}
+			if v.Widget.Temperature != nil {
+				for _, t := range v.Widget.Temperature.Thresholds {
+					add(t.AssetID)
+				}
+			}
+		}
 	}
 	for _, l := range it.Alpha {
 		for _, id := range l.Versions {
@@ -224,6 +294,8 @@ type PlayEvent struct {
 	AssetName      string     `json:"assetName"`
 	OverlayAssetID string     `json:"overlayAssetId"`
 	OverlayName    string     `json:"overlayName"`
+	PlayedLabel    string     `json:"playedLabel,omitempty"` // ярлык окна/порога виджета (spec_14/15 §10); "" если нет
+	PlayedTempC    *float64   `json:"playedTempC,omitempty"` // t° на момент показа (spec_14 §8); nil если не темп-виджет
 	CreativeID     string     `json:"creativeId"`
 	PartnerID      string     `json:"partnerId"`
 	PartnerName    string     `json:"partnerName"`

@@ -72,12 +72,12 @@ func (s *Store) CreatePlayEvent(ev model.PlayEvent) (model.PlayEvent, error) {
 	}
 	if _, err := tx.Exec(`INSERT INTO play_events
 		(id, sequence, player_id, player_name, zone_id, playlist_id, slot_index,
-		 asset_id, asset_name, overlay_asset_id, overlay_name,
+		 asset_id, asset_name, overlay_asset_id, overlay_name, played_label, played_temp_c,
 		 creative_id, partner_id, partner_name, contract_slot_id,
 		 started_at, ended_at, duration_s, ok)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		ev.ID, ev.Sequence, ev.PlayerID, ev.PlayerName, ev.ZoneID, ev.PlaylistID, ev.SlotIndex,
-		ev.AssetID, ev.AssetName, ev.OverlayAssetID, ev.OverlayName,
+		ev.AssetID, ev.AssetName, ev.OverlayAssetID, ev.OverlayName, ev.PlayedLabel, ev.PlayedTempC,
 		ev.CreativeID, ev.PartnerID, ev.PartnerName, ev.ContractSlotID,
 		ev.StartedAt.UTC().Format(time.RFC3339), endedAt, ev.DurationS, okv); err != nil {
 		return ev, err
@@ -122,7 +122,7 @@ func (s *Store) ListPlays(f PlayFilter) ([]model.PlayEvent, error) {
 	}
 	q := `SELECT id, sequence, player_id, COALESCE(player_name,''), COALESCE(zone_id,''),
 		COALESCE(playlist_id,''), slot_index, COALESCE(asset_id,''), COALESCE(asset_name,''),
-		COALESCE(overlay_asset_id,''), COALESCE(overlay_name,''),
+		COALESCE(overlay_asset_id,''), COALESCE(overlay_name,''), COALESCE(played_label,''), played_temp_c,
 		COALESCE(creative_id,''), COALESCE(partner_id,''), COALESCE(partner_name,''), COALESCE(contract_slot_id,''),
 		started_at, ended_at, duration_s, ok
 		FROM play_events ` + where + ` ORDER BY started_at DESC, sequence DESC LIMIT ? OFFSET ?`
@@ -140,7 +140,7 @@ func (s *Store) ListPlays(f PlayFilter) ([]model.PlayEvent, error) {
 		var ended *string
 		var okv int
 		if err := rows.Scan(&ev.ID, &ev.Sequence, &ev.PlayerID, &ev.PlayerName, &ev.ZoneID,
-			&ev.PlaylistID, &ev.SlotIndex, &ev.AssetID, &ev.AssetName, &ev.OverlayAssetID, &ev.OverlayName,
+			&ev.PlaylistID, &ev.SlotIndex, &ev.AssetID, &ev.AssetName, &ev.OverlayAssetID, &ev.OverlayName, &ev.PlayedLabel, &ev.PlayedTempC,
 			&ev.CreativeID, &ev.PartnerID, &ev.PartnerName, &ev.ContractSlotID,
 			&started, &ended, &ev.DurationS, &okv); err != nil {
 			return nil, err

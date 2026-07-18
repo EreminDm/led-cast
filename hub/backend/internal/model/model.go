@@ -191,9 +191,140 @@ type Creative struct {
 
 // CreativeVersion — одна версия элемента креатива (spec_13 §4): ассет партнёра +
 // необязательный ярлык (напр. язык). Порядок в списке = порядок ротации (§5).
+// Widget (spec_14/15 §2) — опциональный селектор конкретного ролика ВНУТРИ версии
+// по внешнему сигналу; вешается на каждую версию отдельно. Пусто = играем AssetID.
 type CreativeVersion struct {
+	AssetID string  `json:"assetId"`
+	Label   string  `json:"label,omitempty"`
+	Widget  *Widget `json:"widget,omitempty"`
+}
+
+// WidgetType — тип виджета версии (spec_14 §2, реестр типов). Union Widget несёт
+// типизированный конфиг под каждый тип.
+type WidgetType string
+
+const (
+	WidgetTemperature WidgetType = "temperature" // spec_14: по порогам уличной t°
+	WidgetTimeOfDay   WidgetType = "time_of_day"  // spec_15: по времени суток экрана
+)
+
+// Widget — селектор ролика внутри версии по сигналу (spec_14/15 §2). Композитится с
+// поцикловой ротацией spec_13: цикл выбирает версию, виджет версии — конкретный ролик.
+// База виджета (вне сигнала/при неопределённости) = AssetID версии. В версии — один
+// виджет (один тип из union).
+type Widget struct {
+	Type        WidgetType         `json:"type"`
+	TimeOfDay   *TimeOfDayWidget   `json:"timeOfDay,omitempty"`   // при type=time_of_day (spec_15)
+	Temperature *TemperatureWidget `json:"temperature,omitempty"` // при type=temperature (spec_14)
+}
+
+// Источник города для температурного виджета (spec_14 §3).
+const (
+	CitySourceScreen = "screen" // город экрана/конструкции показа (по умолчанию)
+	CitySourceFixed  = "fixed"   // фиксированный город для всех экранов кампании
+)
+
+// WidgetMaxThresholds — лимит порогов температурного виджета (spec_14 §3): до 5
+// порогов → до 6 роликов (база версии + 5).
+const WidgetMaxThresholds = 5
+
+// DefaultStaleAfterMin — возраст t°, старше которого считаем «неизвестной» → база
+// версии (spec_14 §3). Применяется, когда StaleAfterMin не задан (0).
+const DefaultStaleAfterMin = 60
+
+// TemperatureWidget — «температурный» виджет (spec_14 §3): по порогам уличной t° в
+// городе экрана выбираем ролик. База (ниже первого порога / t° неизвестна) = AssetID
+// версии — отдельного поля нет. Пороги строго по возрастанию.
+type TemperatureWidget struct {
+	CitySource    string          `json:"citySource"`           // screen | fixed
+	FixedCity     string          `json:"fixedCity,omitempty"`  // при citySource=fixed
+	Thresholds    []TempThreshold `json:"thresholds"`           // 1..5, по возрастанию atOrAboveC
+	StaleAfterMin int             `json:"staleAfterMin"`        // 0 → DefaultStaleAfterMin
+	HysteresisC   float64         `json:"hysteresisC,omitempty"` // анти-дребезг на границе (§3), 0=выкл
+}
+
+// TempThreshold — один порог: при t° ≥ AtOrAboveC играет AssetID (spec_14 §3).
+type TempThreshold struct {
+	AtOrAboveC float64 `json:"atOrAboveC"`
+	AssetID    string  `json:"assetId"`
+	Label      string  `json:"label,omitempty"`
+}
+
+// SelectAssetID возвращает ассет ролика для температуры tempC (spec_14 §3, правило
+// выбора без учёта staleness/гистерезиса — их применяет вызывающий рантайм): ролик
+// максимального порога, у которого AtOrAboveC ≤ tempC; если таких нет (t° ниже
+// первого порога) → "" (вызывающий играет AssetID версии — базу). nil виджет → "".
+func (w *TemperatureWidget) SelectAssetID(tempC float64) string {
+	if w == nil {
+		return ""
+	}
+	best := ""
+	bestAt := 0.0
+	found := false
+	for _, t := range w.Thresholds {
+		if t.AssetID == "" || t.AtOrAboveC > tempC {
+			continue
+		}
+		if !found || t.AtOrAboveC >= bestAt {
+			best, bestAt, found = t.AssetID, t.AtOrAboveC, true
+		}
+	}
+	return best
+}
+
+// EffectiveStaleAfterMin — StaleAfterMin с применённым дефолтом (spec_14 §3).
+func (w *TemperatureWidget) EffectiveStaleAfterMin() int {
+	if w == nil || w.StaleAfterMin <= 0 {
+		return DefaultStaleAfterMin
+	}
+	return w.StaleAfterMin
+}
+
+// TimeOfDayWidget — «ротация по времени суток» (spec_15 §3): 1..K временных окон;
+// вне всех окон играет AssetID версии (база). Время — локальное для экрана (§6).
+type TimeOfDayWidget struct {
+	Slots []TimeSlot `json:"slots"` // 1..K окон, не пересекаются (§3)
+}
+
+// TimeSlot — временное окно виджета (spec_15 §3): полуинтервал [FromMin, ToMin) в
+// минутах от полуночи местного времени экрана. FromMin > ToMin → окно через полночь
+// (активно при t ≥ FromMin ИЛИ t < ToMin). AssetID — ролик окна.
+type TimeSlot struct {
+	FromMin int    `json:"fromMin"`
+	ToMin   int    `json:"toMin"`
 	AssetID string `json:"assetId"`
 	Label   string `json:"label,omitempty"`
+}
+
+// MinutesPerDay — минут в сутках; границы окон лежат в [0, MinutesPerDay).
+const MinutesPerDay = 24 * 60
+
+// contains сообщает, попадает ли минута now (0..MinutesPerDay) в окно [From, To) с
+// учётом оборачивания через полночь (spec_15 §3). Нулевое окно (From==To) — пустое.
+func (w TimeSlot) contains(now int) bool {
+	if w.FromMin == w.ToMin {
+		return false
+	}
+	if w.FromMin < w.ToMin {
+		return now >= w.FromMin && now < w.ToMin
+	}
+	// окно оборачивается через полночь: [From, 1440) ∪ [0, To)
+	return now >= w.FromMin || now < w.ToMin
+}
+
+// SelectAssetID возвращает ассет ролика для локального времени nowMin (spec_15 §3):
+// первое окно, содержащее nowMin (окна не пересекаются → не более одного), иначе ""
+// (вызывающий играет AssetID версии — базу). Пустой/nil виджет → "".
+func (w *TimeOfDayWidget) SelectAssetID(nowMin int) string {
+	if w == nil {
+		return ""
+	}
+	for _, s := range w.Slots {
+		if s.AssetID != "" && s.contains(nowMin) {
+			return s.AssetID
+		}
+	}
+	return ""
 }
 
 // AlphaPlacement — как расположен альфа-слой (spec_13 §6).
@@ -310,6 +441,20 @@ func (cr *Creative) CreativeAssetIDs() []string {
 	}
 	for _, v := range cr.Base {
 		add(v.AssetID)
+		// Ассеты виджета версии (spec_14 §4 / spec_15 §4): ролики порогов/окон
+		// доставляются media-sync, чтобы переключение по сигналу было мгновенным.
+		if v.Widget != nil {
+			if v.Widget.TimeOfDay != nil {
+				for _, s := range v.Widget.TimeOfDay.Slots {
+					add(s.AssetID)
+				}
+			}
+			if v.Widget.Temperature != nil {
+				for _, t := range v.Widget.Temperature.Thresholds {
+					add(t.AssetID)
+				}
+			}
+		}
 	}
 	for _, l := range cr.Alpha {
 		if l.Source != AlphaSourceLocal {
@@ -332,9 +477,12 @@ func ValidateCreative(cr *Creative) string {
 	if len(cr.Base) == 0 {
 		return "creative: нужна хотя бы одна базовая версия (base)"
 	}
-	for _, v := range cr.Base {
+	for i, v := range cr.Base {
 		if v.AssetID == "" {
 			return "creative: пустой assetId в базовой версии"
+		}
+		if msg := validateWidget(v.Widget); msg != "" {
+			return fmt.Sprintf("base[%d].%s", i, msg)
 		}
 	}
 	for i, l := range cr.Alpha {
@@ -360,6 +508,111 @@ func ValidateCreative(cr *Creative) string {
 			// URL допустимо пустой в этой спеке (заглушка spec_14 §7).
 		default:
 			return fmt.Sprintf("alpha[%d]: неизвестный source %q", i, l.Source)
+		}
+	}
+	return ""
+}
+
+// WidgetMaxTimeSlots — лимит окон time_of_day-виджета (spec_15 §3, §10; защита окна
+// media-sync). Значение калибруется по факту.
+const WidgetMaxTimeSlots = 8
+
+// validateWidget проверяет структурную корректность виджета версии (spec_15 §3);
+// "" = ок или виджет не задан. Принадлежность ассетов партнёру — гейт CreativeAssetIDs.
+func validateWidget(w *Widget) string {
+	if w == nil {
+		return ""
+	}
+	switch w.Type {
+	case WidgetTimeOfDay:
+		return validateTimeOfDay(w.TimeOfDay)
+	case WidgetTemperature:
+		return validateTemperature(w.Temperature)
+	default:
+		return fmt.Sprintf("widget: неизвестный/неподдержанный type %q", w.Type)
+	}
+}
+
+// validateTemperature проверяет пороги температурного виджета (spec_14 §3): citySource
+// screen|fixed (+ fixedCity при fixed); 1..5 порогов; atOrAboveC строго по возрастанию
+// и уникальны; assetId непустой. Гистерезис/staleAfterMin — необязательны (дефолты).
+func validateTemperature(w *TemperatureWidget) string {
+	if w == nil {
+		return "widget: type=temperature требует конфиг temperature"
+	}
+	switch w.CitySource {
+	case CitySourceScreen:
+	case CitySourceFixed:
+		if w.FixedCity == "" {
+			return "widget.temperature: citySource=fixed требует fixedCity"
+		}
+	default:
+		return fmt.Sprintf("widget.temperature: неизвестный citySource %q", w.CitySource)
+	}
+	if len(w.Thresholds) == 0 {
+		return "widget.temperature: нужен хотя бы один порог (thresholds)"
+	}
+	if len(w.Thresholds) > WidgetMaxThresholds {
+		return fmt.Sprintf("widget.temperature: слишком много порогов (%d > %d)", len(w.Thresholds), WidgetMaxThresholds)
+	}
+	for i, t := range w.Thresholds {
+		if t.AssetID == "" {
+			return fmt.Sprintf("widget.temperature.thresholds[%d]: пустой assetId", i)
+		}
+		if i > 0 && t.AtOrAboveC <= w.Thresholds[i-1].AtOrAboveC {
+			return fmt.Sprintf("widget.temperature.thresholds[%d]: atOrAboveC должен строго возрастать", i)
+		}
+	}
+	if w.HysteresisC < 0 {
+		return "widget.temperature: hysteresisC не может быть отрицательным"
+	}
+	if w.StaleAfterMin < 0 {
+		return "widget.temperature: staleAfterMin не может быть отрицательным"
+	}
+	return ""
+}
+
+// validateTimeOfDay проверяет окна time_of_day-виджета (spec_15 §3): 1..K окон;
+// границы в [0, MinutesPerDay) и FromMin≠ToMin; assetId непустой; окна попарно не
+// пересекаются (с учётом оборачивания через полночь).
+func validateTimeOfDay(w *TimeOfDayWidget) string {
+	if w == nil {
+		return "widget: type=time_of_day требует конфиг timeOfDay"
+	}
+	if len(w.Slots) == 0 {
+		return "widget.timeOfDay: нужно хотя бы одно окно (slots)"
+	}
+	if len(w.Slots) > WidgetMaxTimeSlots {
+		return fmt.Sprintf("widget.timeOfDay: слишком много окон (%d > %d)", len(w.Slots), WidgetMaxTimeSlots)
+	}
+	// Разворачиваем каждое окно в 1..2 непересекающих полуинтервала [start,end) на
+	// [0,MinutesPerDay) (оборачивание режем на полночи) и проверяем попарные пересечения.
+	type iv struct{ a, b, slot int }
+	var ivs []iv
+	for i, s := range w.Slots {
+		if s.AssetID == "" {
+			return fmt.Sprintf("widget.timeOfDay.slots[%d]: пустой assetId", i)
+		}
+		if s.FromMin < 0 || s.FromMin >= MinutesPerDay || s.ToMin < 0 || s.ToMin >= MinutesPerDay {
+			return fmt.Sprintf("widget.timeOfDay.slots[%d]: границы вне [0,%d)", i, MinutesPerDay)
+		}
+		if s.FromMin == s.ToMin {
+			return fmt.Sprintf("widget.timeOfDay.slots[%d]: пустое окно fromMin==toMin", i)
+		}
+		if s.FromMin < s.ToMin {
+			ivs = append(ivs, iv{s.FromMin, s.ToMin, i})
+		} else { // через полночь
+			ivs = append(ivs, iv{s.FromMin, MinutesPerDay, i}, iv{0, s.ToMin, i})
+		}
+	}
+	for i := 0; i < len(ivs); i++ {
+		for j := i + 1; j < len(ivs); j++ {
+			if ivs[i].slot == ivs[j].slot {
+				continue // части одного оборачивающегося окна
+			}
+			if ivs[i].a < ivs[j].b && ivs[j].a < ivs[i].b {
+				return fmt.Sprintf("widget.timeOfDay: окна пересекаются (slots[%d] и slots[%d])", ivs[i].slot, ivs[j].slot)
+			}
 		}
 	}
 	return ""
@@ -408,6 +661,14 @@ type CompiledAlpha struct {
 	Versions  []string `json:"versions"`          // hub asset IDs; порядок = ротация
 }
 
+// CompiledBaseVersion — версия базы скомпилированного слота (spec_13 §8, spec_15 §5):
+// hub asset ID + опциональный виджет версии (ассеты его слотов — тоже hub asset ID,
+// резолвятся в sha на этапе бандла). Пустой Widget = обычная версия (ротация §5).
+type CompiledBaseVersion struct {
+	AssetID string  `json:"assetId"`
+	Widget  *Widget `json:"widget,omitempty"`
+}
+
 // CompiledItem — один слот собранного дневного плейлиста (spec_6 §6). Поля
 // assetId..contractSlotId совпадают с JSON `PlaylistItem` плеера (spec_2); поля
 // ниже (slotPos, campaign*, partnerName) — контекст hub для превью, плееру не шлём.
@@ -424,8 +685,9 @@ type CompiledItem struct {
 	// v2 (spec_13 §8): версии базового ролика (hub asset IDs, порядок = ротация) и
 	// альфа-слои (local; api пропущены). Поля assetId/overlay выше — зеркало
 	// Base[0]/Alpha[0] для push-пути (spec_2) и фолбэка (§8.3); в v2-полях источник истины.
-	BaseVersions []string        `json:"baseVersions,omitempty"`
-	Alpha        []CompiledAlpha `json:"alpha,omitempty"`
+	// spec_15 §5: каждая версия несёт опциональный виджет (селектор ролика по сигналу).
+	BaseVersions []CompiledBaseVersion `json:"baseVersions,omitempty"`
+	Alpha        []CompiledAlpha       `json:"alpha,omitempty"`
 
 	SlotPos      int    `json:"slotPos"`
 	CampaignID   string `json:"campaignId"`
@@ -523,6 +785,53 @@ type PlanAlpha struct {
 	Versions  []string `json:"versions"`          // sha256; порядок = ротация
 }
 
+// PlanBaseVersion — версия базы в бандле (spec_13 §8.1, spec_15 §5): контент-адрес
+// (sha256) + опциональный виджет версии (ассеты слотов — тоже по sha).
+type PlanBaseVersion struct {
+	AssetSha string      `json:"assetSha"`
+	Widget   *PlanWidget `json:"widget,omitempty"`
+}
+
+// PlanWidget — виджет версии в бандле (spec_14/15 §5): тип + типизированный конфиг
+// по sha. Сам сигнал (t°) в план НЕ кладём — плеер тянет его отдельно (spec_14 §7).
+type PlanWidget struct {
+	Type        WidgetType             `json:"type"`
+	TimeOfDay   *PlanTimeOfDayWidget   `json:"timeOfDay,omitempty"`
+	Temperature *PlanTemperatureWidget `json:"temperature,omitempty"`
+}
+
+// PlanTemperatureWidget — температурный виджет в бандле (spec_14 §5): пороги по sha +
+// источник города. База (ниже первого порога / t° неизвестна) = assetSha версии.
+type PlanTemperatureWidget struct {
+	CitySource    string              `json:"citySource"`
+	FixedCity     string              `json:"fixedCity,omitempty"`
+	Thresholds    []PlanTempThreshold `json:"thresholds"`
+	StaleAfterMin int                 `json:"staleAfterMin"`
+	HysteresisC   float64             `json:"hysteresisC,omitempty"`
+}
+
+// PlanTempThreshold — порог в бандле (spec_14 §5): t° ≥ AtOrAboveC → ролик по sha.
+type PlanTempThreshold struct {
+	AtOrAboveC float64 `json:"atOrAboveC"`
+	AssetSha   string  `json:"assetSha"`
+	Label      string  `json:"label,omitempty"`
+}
+
+// PlanTimeOfDayWidget — time_of_day-виджет в бандле (spec_15 §5): окна по sha + опц.
+// таймзона экрана (§6; пусто → плеер берёт свою локаль).
+type PlanTimeOfDayWidget struct {
+	TZ    string         `json:"tz,omitempty"`
+	Slots []PlanTimeSlot `json:"slots"`
+}
+
+// PlanTimeSlot — окно виджета в бандле (spec_15 §5): полуинтервал + ролик по sha.
+type PlanTimeSlot struct {
+	FromMin  int    `json:"fromMin"`
+	ToMin    int    `json:"toMin"`
+	AssetSha string `json:"assetSha"`
+	Label    string `json:"label,omitempty"`
+}
+
 // PlanItem — слот бандла (spec_7.2 §4.1.2): медиа по sha256; атрибуция
 // creativeId/partnerId/contractSlotId сохранена. slotPos — позиция контракт-слота
 // в дне (spec_10, для сетки «занят/свободен»); campaign* в план не уходят.
@@ -540,8 +849,9 @@ type PlanItem struct {
 	// v2 (spec_13 §8.1): версии базы по sha (порядок = ротация) и альфа-слои.
 	// assetSha/overlaySha/overlayTarget выше — зеркало Base[0]/Alpha[0] для фолбэка
 	// плеера без v2 (§8.3); хаб перестанет их слать после выката плеера v2 (§13).
-	BaseVersions []string    `json:"baseVersions,omitempty"`
-	Alpha        []PlanAlpha `json:"alpha,omitempty"`
+	// spec_15 §5: версия несёт опциональный виджет (селектор ролика по сигналу).
+	BaseVersions []PlanBaseVersion `json:"baseVersions,omitempty"`
+	Alpha        []PlanAlpha       `json:"alpha,omitempty"`
 }
 
 // PlayerRuntime — последний снапшот-репорт pull-плеера (spec_7.8, приём 7.7).

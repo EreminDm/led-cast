@@ -9,8 +9,8 @@ export function mountPlaylistZone(root: HTMLElement): void {
 
   const post = (m: ZoneMessage) => window.parent.postMessage(m, "*");
 
-  player.onStatus = (assetId, ok, slotIndex, durSec, overlayAssetId) =>
-    post({ source: "ledcast-zone", type: "status", zoneId, playingAssetId: assetId, ok, slotIndex, durSec, overlayAssetId });
+  player.onStatus = (assetId, ok, slotIndex, durSec, overlayAssetId, playedLabel, playedTempC) =>
+    post({ source: "ledcast-zone", type: "status", zoneId, playingAssetId: assetId, ok, slotIndex, durSec, overlayAssetId, playedLabel, playedTempC });
   player.onError = (message) => post({ source: "ledcast-zone", type: "error", zoneId, message });
   player.onAlpha = (instances) => post({ source: "ledcast-zone", type: "alpha", zoneId, instances });
 

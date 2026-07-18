@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+# ledcast weather — сервис погоды (spec_14 §6): единственная точка, знающая про
+# внешний погодный API. Чистый Go-бинарь (без ffmpeg/admin). Наружу НЕ публикуется —
+# только внутренняя сеть стека; хаб ходит по WEATHER_URL=http://weather:8090.
+#
+# Сборка из КОРНЯ репозитория (через deploy/hub/docker-compose.yml):
+#   docker build -f deploy/hub/Dockerfile.weather -t ledcast-weather:latest .
+
+# ---- stage 1: Go-бинарь ----
+FROM golang:1.26-bookworm AS backend
+WORKDIR /src/backend
+COPY hub/backend/go.mod hub/backend/go.sum ./
+RUN go mod download
+COPY hub/backend/ ./
+ARG VERSION=docker
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/weather ./cmd/weather
+
+# ---- stage 2: runtime ----
+FROM debian:bookworm-slim
+# ca-certificates — HTTPS к Open-Meteo; tzdata — время наблюдения; curl — HEALTHCHECK.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=backend /out/weather /usr/local/bin/weather
+RUN mkdir -p /data
+
+VOLUME ["/data"]
+EXPOSE 8090
+ENV WEATHER_ADDR=:8090 \
+    WEATHER_PROVIDER=open-meteo \
+    WEATHER_REFRESH=15m \
+    WEATHER_PERSIST=/data/weather.json
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8090/healthz >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/weather"]

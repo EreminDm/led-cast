@@ -68,6 +68,42 @@ export interface PlaylistAlpha {
   versions: string[];
 }
 
+// Окно time_of_day-виджета (spec_15 §3): полуинтервал [fromMin,toMin) минут от
+// полуночи местного времени + ролик (asset_id).
+export interface PlaylistTimeSlot {
+  fromMin: number;
+  toMin: number;
+  assetId: string;
+  label?: string;
+}
+
+// Порог температурного виджета (spec_14 §3): при t° ≥ atOrAboveC играет assetId.
+export interface PlaylistTempThreshold {
+  atOrAboveC: number;
+  assetId: string;
+  label?: string;
+}
+
+// Виджет версии (spec_14/15 §5): селектор ролика по сигналу. tz — таймзона экрана
+// (пусто → локаль плеера).
+export interface PlaylistWidget {
+  type: "time_of_day" | "temperature";
+  timeOfDay?: { tz?: string; slots: PlaylistTimeSlot[] };
+  temperature?: {
+    citySource: "screen" | "fixed";
+    fixedCity?: string;
+    thresholds: PlaylistTempThreshold[];
+    staleAfterMin: number;
+    hysteresisC?: number;
+  };
+}
+
+// Версия базового ролика (spec_13 §5, spec_15 §5): asset_id + опциональный виджет.
+export interface PlaylistBaseVersion {
+  assetId: string;
+  widget?: PlaylistWidget;
+}
+
 export interface PlaylistItem {
   assetId: string;
   durSec: number;
@@ -75,7 +111,7 @@ export interface PlaylistItem {
   overlay?: string; // asset_id альфа-оверлея legacy-зеркала, "" = нет
   overlayTarget?: "ad_overlay" | "fullscreen";
   // Креатив v2 (spec_13 §8/§9): версии базы (asset_id, ротация по циклам) и альфа-слои.
-  baseVersions?: string[];
+  baseVersions?: PlaylistBaseVersion[];
   alpha?: PlaylistAlpha[];
 }
 

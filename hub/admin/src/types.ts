@@ -119,9 +119,41 @@ export interface Asset {
 
 export type CreativeKind = "standard" | "alpha_overlay" | "alpha_fullscreen"; // legacy (spec_13 §13)
 
+// Окно time_of_day-виджета (spec_15 §3): полуинтервал [fromMin,toMin) минут от
+// полуночи местного времени экрана + ролик окна.
+export interface TimeSlot {
+  fromMin: number;
+  toMin: number;
+  assetId: string;
+  label?: string;
+}
+export interface TimeOfDayWidget {
+  slots: TimeSlot[];
+}
+// Порог температурного виджета (spec_14 §3): при t° ≥ atOrAboveC играет assetId.
+export interface TempThreshold {
+  atOrAboveC: number;
+  assetId: string;
+  label?: string;
+}
+export interface TemperatureWidget {
+  citySource: "screen" | "fixed";
+  fixedCity?: string;
+  thresholds: TempThreshold[];
+  staleAfterMin: number;
+  hysteresisC?: number;
+}
+// Виджет версии (spec_14/15 §2): селектор ролика по сигналу.
+export interface Widget {
+  type: "time_of_day" | "temperature";
+  timeOfDay?: TimeOfDayWidget;
+  temperature?: TemperatureWidget;
+}
+
 export interface CreativeVersion {
   assetId: string;
   label?: string; // напр. язык (RU/KZ); порядок в списке = порядок ротации (spec_13 §5)
+  widget?: Widget; // опц. виджет версии (spec_15 §5); вешается на каждую версию отдельно
 }
 
 export type AlphaPlacement = "fullscreen" | "adzone" | "regions"; // spec_13 §6
@@ -291,4 +323,13 @@ export interface PlayerCalendar {
   today: string;
   media: CalMedia;
   days: CalDay[];
+}
+
+// Карточка типа виджета из реестра хаба (spec_14 §2, spec_15 §8) — для каталога.
+export interface WidgetTypeInfo {
+  type: string;
+  title: string;
+  summary: string;
+  howTo: string;
+  maxN: number;
 }

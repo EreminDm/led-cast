@@ -17,22 +17,24 @@ import (
 
 // Config — параметры hub-agent (spec_7.4 §3). Пустой HubURL ⇒ агент выключен.
 type Config struct {
-	HubURL    string // база hub, напр. https://hub.example.com
-	HubToken  string // bearer к hub (/api/... и /media/)
-	NATSURL   string // tls://...; пусто = только поллинг
-	NATSCreds string // creds-файл плеера для NATS
-	PlayerID  string // identity.ID — subject ledcast.pl.<id>
-	Version   string // версия плеерного бинаря (для репорта 7.7)
-	Poll      time.Duration
-	TimePoll  time.Duration
+	HubURL      string // база hub, напр. https://hub.example.com
+	HubToken    string // bearer к hub (/api/... и /media/)
+	NATSURL     string // tls://...; пусто = только поллинг
+	NATSCreds   string // creds-файл плеера для NATS
+	PlayerID    string // identity.ID — subject ledcast.pl.<id>
+	Version     string // версия плеерного бинаря (для репорта 7.7)
+	Poll        time.Duration
+	TimePoll    time.Duration
+	WeatherPoll time.Duration // период опроса t° для температурного виджета (spec_14 §7)
 }
 
 const (
-	defaultPoll     = 60 * time.Second
-	defaultTimePoll = 5 * time.Minute
-	debounceWindow  = 1500 * time.Millisecond // коалесценция пачки nudge в один fetch
-	maxFetchRetry   = 3                       // экспоненциальный бэкофф на fetch
-	httpTimeout     = 30 * time.Second
+	defaultPoll        = 60 * time.Second
+	defaultTimePoll    = 5 * time.Minute
+	defaultWeatherPoll = 10 * time.Minute        // t° меняется медленно (spec_14 §7)
+	debounceWindow     = 1500 * time.Millisecond // коалесценция пачки nudge в один fetch
+	maxFetchRetry      = 3                       // экспоненциальный бэкофф на fetch
+	httpTimeout        = 30 * time.Second
 )
 
 // Agent забирает и хранит план от hub, держит offset ко времени hub и уведомляет
@@ -45,12 +47,13 @@ type Agent struct {
 	http      *http.Client
 
 	mu        sync.RWMutex
-	offset    time.Duration  // serverNow − localNow
-	loc       *time.Location // TZ парка из плана
-	current   Plan           // последний применённый план
-	hasPlan   bool           //
-	fetchedAt string         // когда план применён (RFC3339; для репорта 7.7)
-	hooks     []func(Plan)   // OnPlan-подписчики (7.5/7.6)
+	offset    time.Duration             // serverNow − localNow
+	loc       *time.Location            // TZ парка из плана
+	current   Plan                      // последний применённый план
+	hasPlan   bool                      //
+	fetchedAt string                    // когда план применён (RFC3339; для репорта 7.7)
+	hooks     []func(Plan)              // OnPlan-подписчики (7.5/7.6)
+	weather   map[string]WeatherReading // t° по ключу города ("" = город экрана); spec_14 §7
 
 	nc      *nats.Conn
 	trigger chan struct{} // сигнал «сходи за планом» (nudge/reconnect/старт)
@@ -64,6 +67,9 @@ func New(cfg Config, db *store.Store, transfers *transfer.Manager, log *slog.Log
 	if cfg.TimePoll <= 0 {
 		cfg.TimePoll = defaultTimePoll
 	}
+	if cfg.WeatherPoll <= 0 {
+		cfg.WeatherPoll = defaultWeatherPoll
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -75,6 +81,7 @@ func New(cfg Config, db *store.Store, transfers *transfer.Manager, log *slog.Log
 		http:      &http.Client{Timeout: httpTimeout},
 		loc:       time.UTC,
 		trigger:   make(chan struct{}, 1),
+		weather:   map[string]WeatherReading{},
 	}
 }
 
@@ -157,8 +164,11 @@ func (a *Agent) Run(ctx context.Context) {
 
 	planTick := time.NewTicker(a.cfg.Poll)
 	timeTick := time.NewTicker(a.cfg.TimePoll)
+	weatherTick := time.NewTicker(a.cfg.WeatherPoll)
 	defer planTick.Stop()
 	defer timeTick.Stop()
+	defer weatherTick.Stop()
+	a.pollWeather(ctx) // первый опрос t° сразу (если план требует, spec_14 §7)
 
 	for {
 		select {
@@ -168,6 +178,8 @@ func (a *Agent) Run(ctx context.Context) {
 			a.tryFetch(ctx)
 		case <-timeTick.C:
 			a.pollTime(ctx)
+		case <-weatherTick.C:
+			a.pollWeather(ctx)
 		case <-a.trigger:
 			// Дебаунс: собрать пачку nudge в один fetch.
 			if !a.debounce(ctx) {

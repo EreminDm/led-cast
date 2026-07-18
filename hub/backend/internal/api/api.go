@@ -18,6 +18,7 @@ import (
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/static"
 	"ledcasthub/internal/store"
+	"ledcasthub/internal/weatherclient"
 )
 
 // Deps — зависимости REST-слоя hub.
@@ -29,13 +30,14 @@ type Deps struct {
 	Clock         *hubclock.Clock // единый источник времени hub (spec_7.1)
 	Notifier      notify.Notifier // nudge-слой pull-плееров (spec_7.3); nil → Nop
 	MediaDir      string
-	APIToken      string        // bearer-токен для мутаций админки (как spec_2 §6); пусто = открыто
-	MediaToken    string        // bearer для /media (spec_7.9 §3.3); пусто = /media открыт
-	AutoSync      bool          // авто-раздача затронутых плееров при изменении кампании (spec_6 §8)
-	PullOffline   time.Duration // pull-плеер offline, если репорт старше (spec_7.8); 0 → дефолт
-	ReportMin     time.Duration // мин. интервал между репортами одного плеера (spec_7.9 §5); 0 → дефолт
-	NATSPublicURL string        // публичный URL брокера для конфига плеера (spec_7.9 §4.1); в /provision
-	NATSCredsDir  string        // каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём
+	APIToken      string                // bearer-токен для мутаций админки (как spec_2 §6); пусто = открыто
+	MediaToken    string                // bearer для /media (spec_7.9 §3.3); пусто = /media открыт
+	AutoSync      bool                  // авто-раздача затронутых плееров при изменении кампании (spec_6 §8)
+	PullOffline   time.Duration         // pull-плеер offline, если репорт старше (spec_7.8); 0 → дефолт
+	ReportMin     time.Duration         // мин. интервал между репортами одного плеера (spec_7.9 §5); 0 → дефолт
+	NATSPublicURL string                // публичный URL брокера для конфига плеера (spec_7.9 §4.1); в /provision
+	NATSCredsDir  string                // каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём
+	Weather       *weatherclient.Client // клиент к weather-сервису (spec_14 §7); nil/пустой BaseURL = фича выключена
 }
 
 // Router собирает корневой http.Handler: /api/* + /media/* + admin-SPA.
@@ -58,6 +60,7 @@ func Router(d Deps) http.Handler {
 			pp.Use(s.requirePlayerAuth)
 			pp.Get("/players/{id}/plan", s.playerPlan)                         // недельный бандл (spec_7.2)
 			pp.With(s.limitReport).Post("/players/{id}/report", s.serveReport) // приём снапшота (spec_7.8)
+			pp.Get("/players/{id}/weather", s.playerWeather)                   // t° города экрана для виджета (spec_14 §7)
 		})
 
 		// Админский control-plane: мутации под --api-token (чтения открыты, как
@@ -107,6 +110,12 @@ func Router(d Deps) http.Handler {
 			adm.Get("/assets", s.listAssets)
 			adm.Post("/assets", s.uploadAsset)
 			adm.Delete("/assets/{id}", s.deleteAsset)
+
+			// Каталог типов виджетов (spec_14 §2, spec_15 §8) — карточки для админки.
+			adm.Get("/widgets", s.listWidgets)
+
+			// Текущая t° города (spec_14 §7) — предпросмотр в форме кампании/каталоге.
+			adm.Get("/weather", s.adminWeather)
 
 			// Партнёры/рекламодатели (spec_6 §4.2) и их библиотеки (§4.5/§7).
 			adm.Get("/partners", s.listPartners)

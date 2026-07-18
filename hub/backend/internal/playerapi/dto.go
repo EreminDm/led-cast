@@ -16,8 +16,55 @@ type PlaylistItemDTO struct {
 	ContractSlotID string `json:"contractSlotId"`
 	// Креатив v2 (spec_13 §8/§9): версии базы (player asset_id, ротация §5) и
 	// альфа-слои. Пусто → поля опущены, плеер играет legacy-зеркало (assetId/overlay).
-	BaseVersions []string           `json:"baseVersions,omitempty"`
+	// spec_15 §5: версия несёт опциональный виджет (ассеты окон — player asset_id).
+	BaseVersions []BaseVersionDTO   `json:"baseVersions,omitempty"`
 	Alpha        []PlaylistAlphaDTO `json:"alpha,omitempty"`
+}
+
+// BaseVersionDTO — версия базы в формате плеера (spec_13 §9, spec_15 §5): player
+// asset_id + опциональный виджет версии. Зеркалит model.PlaylistBaseVersion плеера
+// (ключи обязаны совпадать — у плеера DisallowUnknownFields).
+type BaseVersionDTO struct {
+	AssetID string     `json:"assetId"`
+	Widget  *WidgetDTO `json:"widget,omitempty"`
+}
+
+// WidgetDTO — виджет версии (spec_14/15 §5). Зеркалит model.PlaylistWidget плеера.
+type WidgetDTO struct {
+	Type        string                `json:"type"`
+	TimeOfDay   *TimeOfDayWidgetDTO   `json:"timeOfDay,omitempty"`
+	Temperature *TemperatureWidgetDTO `json:"temperature,omitempty"`
+}
+
+// TemperatureWidgetDTO — температурный виджет (spec_14 §5): пороги по player asset_id
+// + источник города. Зеркалит model.PlaylistTemperatureWidget плеера.
+type TemperatureWidgetDTO struct {
+	CitySource    string             `json:"citySource"`
+	FixedCity     string             `json:"fixedCity,omitempty"`
+	Thresholds    []TempThresholdDTO `json:"thresholds"`
+	StaleAfterMin int                `json:"staleAfterMin"`
+	HysteresisC   float64            `json:"hysteresisC,omitempty"`
+}
+
+// TempThresholdDTO — порог (spec_14 §5): t° ≥ AtOrAboveC → ролик по player asset_id.
+type TempThresholdDTO struct {
+	AtOrAboveC float64 `json:"atOrAboveC"`
+	AssetID    string  `json:"assetId"`
+	Label      string  `json:"label,omitempty"`
+}
+
+// TimeOfDayWidgetDTO — time_of_day-виджет (spec_15 §5): окна + опц. таймзона экрана.
+type TimeOfDayWidgetDTO struct {
+	TZ    string        `json:"tz,omitempty"`
+	Slots []TimeSlotDTO `json:"slots"`
+}
+
+// TimeSlotDTO — окно виджета (spec_15 §5): полуинтервал + ролик по player asset_id.
+type TimeSlotDTO struct {
+	FromMin int    `json:"fromMin"`
+	ToMin   int    `json:"toMin"`
+	AssetID string `json:"assetId"`
+	Label   string `json:"label,omitempty"`
 }
 
 // PlaylistAlphaDTO — альфа-слой слота (spec_13 §6): расположение, геометрия, версии

@@ -157,6 +157,8 @@ export class Compositor {
           assetId: d.playingAssetId,
           overlayAssetId: d.overlayAssetId,
           durSec: d.durSec,
+          playedLabel: d.playedLabel,
+          playedTempC: d.playedTempC,
         });
         break;
       case "error":

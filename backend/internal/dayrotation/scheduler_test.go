@@ -94,7 +94,7 @@ func TestBuildsV2VersionsAndAlpha(t *testing.T) {
 	slot := hubagent.PlanItem{
 		AssetSha: "shaRu", OverlaySha: "shaFx", OverlayTarget: "fullscreen",
 		DurSec: 8, Fit: "cover", CreativeID: "cr1", PartnerID: "kro", ContractSlotID: "K-9",
-		BaseVersions: []string{"shaRu", "shaKz"},
+		BaseVersions: []hubagent.PlanBaseVersion{{AssetSha: "shaRu"}, {AssetSha: "shaKz"}},
 		Alpha: []hubagent.PlanAlpha{
 			{Placement: "fullscreen", Versions: []string{"shaFx"}},
 			{Placement: "regions", Regions: []hubagent.Quad{quad}, Versions: []string{"shaBadge"}},
@@ -116,7 +116,7 @@ func TestBuildsV2VersionsAndAlpha(t *testing.T) {
 	if it.AssetID != "ru" || it.Overlay != "fx" || it.OverlayTarget != "fullscreen" {
 		t.Fatalf("legacy mirror: %+v", it)
 	}
-	if len(it.BaseVersions) != 2 || it.BaseVersions[0] != "ru" || it.BaseVersions[1] != "kz" {
+	if len(it.BaseVersions) != 2 || it.BaseVersions[0].AssetID != "ru" || it.BaseVersions[1].AssetID != "kz" {
 		t.Fatalf("baseVersions resolve: %v", it.BaseVersions)
 	}
 	if len(it.Alpha) != 2 || it.Alpha[0].Placement != "fullscreen" || it.Alpha[0].Versions[0] != "fx" {
@@ -128,10 +128,81 @@ func TestBuildsV2VersionsAndAlpha(t *testing.T) {
 	}
 
 	// Смена набора версий базы → новая signature → повторная активация того же дня.
-	p.plan.Days[0].Playlist.Items[0].BaseVersions = []string{"shaKz", "shaRu"}
+	p.plan.Days[0].Playlist.Items[0].BaseVersions = []hubagent.PlanBaseVersion{{AssetSha: "shaKz"}, {AssetSha: "shaRu"}}
 	s.reevaluate()
 	if len(a.activated) != 2 {
 		t.Fatalf("version reorder must re-activate (new signature), got %d activations", len(a.activated))
+	}
+}
+
+// TestBuildsVersionWidget — spec_15 §5: виджет версии резолвится sha→id; окно без
+// файла на диске выпадает; виджет без окон становится nil.
+func TestBuildsVersionWidget(t *testing.T) {
+	widget := &hubagent.PlanWidget{Type: "time_of_day", TimeOfDay: &hubagent.PlanTimeOfDayWidget{
+		TZ: "Asia/Almaty",
+		Slots: []hubagent.PlanTimeSlot{
+			{FromMin: 360, ToMin: 720, AssetSha: "shaMorning", Label: "Утро"},
+			{FromMin: 720, ToMin: 1080, AssetSha: "shaMissing"}, // нет на диске → окно выпадает
+		},
+	}}
+	slot := hubagent.PlanItem{
+		AssetSha: "shaRu", DurSec: 8, Fit: "cover", CreativeID: "cr1", ContractSlotID: "K-9",
+		BaseVersions: []hubagent.PlanBaseVersion{{AssetSha: "shaRu", Widget: widget}},
+	}
+	p := &fakePlan{ok: true, today: "2026-07-08", plan: planOf(day("2026-07-08", slot))}
+	m := &fakeMedia{
+		ready:   map[string]bool{"2026-07-08": true},
+		resolve: map[string]string{"shaRu": "ru", "shaMorning": "morning"}, // shaMissing нет
+	}
+	a := &fakeAct{zone: "zone-ad"}
+	s := newSched(p, m, a)
+	s.reevaluate()
+
+	if len(a.activated) != 1 || len(a.activated[0].Items) != 1 {
+		t.Fatalf("want 1 activation with 1 slot: %+v", a.activated)
+	}
+	bv := a.activated[0].Items[0].BaseVersions
+	if len(bv) != 1 || bv[0].AssetID != "ru" || bv[0].Widget == nil {
+		t.Fatalf("base version widget resolve: %+v", bv)
+	}
+	w := bv[0].Widget.TimeOfDay
+	if w == nil || w.TZ != "Asia/Almaty" || len(w.Slots) != 1 ||
+		w.Slots[0].AssetID != "morning" || w.Slots[0].FromMin != 360 || w.Slots[0].Label != "Утро" {
+		t.Fatalf("widget slots after resolve (missing dropped): %+v", w)
+	}
+}
+
+// TestBuildsVersionTemperatureWidget — spec_14 §5: температурный виджет версии
+// резолвится sha→id; порог без файла выпадает; citySource/stale переносятся.
+func TestBuildsVersionTemperatureWidget(t *testing.T) {
+	widget := &hubagent.PlanWidget{Type: "temperature", Temperature: &hubagent.PlanTemperatureWidget{
+		CitySource: "screen", StaleAfterMin: 60,
+		Thresholds: []hubagent.PlanTempThreshold{
+			{AtOrAboveC: 20, AssetSha: "shaWarm", Label: "Тепло"},
+			{AtOrAboveC: 30, AssetSha: "shaMissing"}, // нет на диске → выпадает
+		},
+	}}
+	slot := hubagent.PlanItem{
+		AssetSha: "shaBase", DurSec: 8, Fit: "cover", CreativeID: "cr1", ContractSlotID: "K-2",
+		BaseVersions: []hubagent.PlanBaseVersion{{AssetSha: "shaBase", Widget: widget}},
+	}
+	p := &fakePlan{ok: true, today: "2026-07-08", plan: planOf(day("2026-07-08", slot))}
+	m := &fakeMedia{
+		ready:   map[string]bool{"2026-07-08": true},
+		resolve: map[string]string{"shaBase": "base", "shaWarm": "warm"}, // shaMissing нет
+	}
+	a := &fakeAct{zone: "zone-ad"}
+	s := newSched(p, m, a)
+	s.reevaluate()
+
+	bv := a.activated[0].Items[0].BaseVersions
+	if len(bv) != 1 || bv[0].AssetID != "base" || bv[0].Widget == nil || bv[0].Widget.Temperature == nil {
+		t.Fatalf("temperature widget resolve: %+v", bv)
+	}
+	tw := bv[0].Widget.Temperature
+	if tw.CitySource != "screen" || tw.StaleAfterMin != 60 || len(tw.Thresholds) != 1 ||
+		tw.Thresholds[0].AssetID != "warm" || tw.Thresholds[0].AtOrAboveC != 20 || tw.Thresholds[0].Label != "Тепло" {
+		t.Fatalf("thresholds after resolve (missing dropped): %+v", tw)
 	}
 }
 

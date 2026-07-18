@@ -4,11 +4,13 @@ import type { Player } from "./types";
 import { Players } from "./views/Players";
 import { Partners } from "./views/Partners";
 import { Campaigns } from "./views/Campaigns";
+import { Widgets } from "./views/Widgets";
 import { Sync } from "./views/Sync";
 import { Settings } from "./views/Settings";
 
-// Порядок вкладок = шаги алгоритма оператора (spec_6 §1.1) + Настройки (spec_7.1).
-const TABS = ["Экраны", "Партнёры", "Кампании", "Раздача", "Настройки"] as const;
+// Порядок вкладок = шаги алгоритма оператора (spec_6 §1.1) + Виджеты (spec_15 §8) +
+// Настройки (spec_7.1).
+const TABS = ["Экраны", "Партнёры", "Кампании", "Виджеты", "Раздача", "Настройки"] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -22,6 +24,7 @@ export function App() {
   const tabFromHash = (): Tab => {
     if (autoNew || hash.startsWith("#campaigns")) return "Кампании";
     if (hash.startsWith("#partners")) return "Партнёры";
+    if (hash.startsWith("#widgets")) return "Виджеты";
     if (hash.startsWith("#sync")) return "Раздача";
     if (hash.startsWith("#settings")) return "Настройки";
     return "Экраны";
@@ -69,6 +72,7 @@ export function App() {
         {tab === "Экраны" && <Players players={players} refresh={refreshPlayers} />}
         {tab === "Партнёры" && <Partners />}
         {tab === "Кампании" && <Campaigns players={players} autoNew={autoNew} initialTargets={initialTargets} />}
+        {tab === "Виджеты" && <Widgets />}
         {tab === "Раздача" && <Sync players={players} />}
         {tab === "Настройки" && <Settings />}
       </main>

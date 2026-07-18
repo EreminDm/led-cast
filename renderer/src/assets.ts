@@ -1,5 +1,15 @@
-import type { Asset, Playlist, PlaylistItem } from "./types";
-import type { ResolvedAlpha, ResolvedFit, ResolvedItem, ResolvedPlaylist, ResolvedVersion } from "./zones/protocol";
+import type { Asset, Playlist, PlaylistBaseVersion, PlaylistItem, PlaylistWidget } from "./types";
+import type {
+  ResolvedAlpha,
+  ResolvedBaseVersion,
+  ResolvedFit,
+  ResolvedItem,
+  ResolvedPlaylist,
+  ResolvedTempThreshold,
+  ResolvedTimeSlot,
+  ResolvedVersion,
+  ResolvedWidget,
+} from "./zones/protocol";
 
 // AssetCatalog — кэш ассетов backend'а; резолвит assetId → URL/kind для зон.
 // Renderer «тупой»: WS-плейлисты ссылаются на assetId, URL строим из каталога.
@@ -39,13 +49,61 @@ export class AssetCatalog {
     return out;
   }
 
+  // Резолв виджета версии (spec_14/15 §5): ассеты окон/порогов → URL/kind; ассеты
+  // без файла в каталоге выпадают; виджет без слотов → undefined (версия обычная).
+  private resolveWidget(w?: PlaylistWidget): ResolvedWidget | undefined {
+    if (!w) return undefined;
+    if (w.type === "time_of_day" && w.timeOfDay) {
+      const slots: ResolvedTimeSlot[] = [];
+      for (const s of w.timeOfDay.slots) {
+        const a = this.byId.get(s.assetId);
+        if (!a) continue;
+        slots.push({ fromMin: s.fromMin, toMin: s.toMin, url: this.url(a), kind: a.kind, assetId: a.id, label: s.label });
+      }
+      if (!slots.length) return undefined;
+      return { type: w.type, timeOfDay: { tz: w.timeOfDay.tz, slots } };
+    }
+    if (w.type === "temperature" && w.temperature) {
+      const thresholds: ResolvedTempThreshold[] = [];
+      for (const t of w.temperature.thresholds) {
+        const a = this.byId.get(t.assetId);
+        if (!a) continue;
+        thresholds.push({ atOrAboveC: t.atOrAboveC, url: this.url(a), kind: a.kind, assetId: a.id, label: t.label });
+      }
+      if (!thresholds.length) return undefined;
+      return {
+        type: w.type,
+        temperature: {
+          citySource: w.temperature.citySource,
+          fixedCity: w.temperature.fixedCity,
+          thresholds,
+          staleAfterMin: w.temperature.staleAfterMin,
+          hysteresisC: w.temperature.hysteresisC,
+        },
+      };
+    }
+    return undefined;
+  }
+
+  // Резолв версий базы (spec_13 §5, spec_15 §5): базовый ролик версии + опц. виджет.
+  private resolveBaseVersions(vs?: PlaylistBaseVersion[]): ResolvedBaseVersion[] {
+    const out: ResolvedBaseVersion[] = [];
+    for (const v of vs ?? []) {
+      const a = this.byId.get(v.assetId);
+      if (!a) continue;
+      out.push({ assetId: a.id, url: this.url(a), kind: a.kind, widget: this.resolveWidget(v.widget) });
+    }
+    return out;
+  }
+
   resolveItem(item: PlaylistItem): ResolvedItem | null {
     const a = this.byId.get(item.assetId);
     if (!a) return null;
     const fit: ResolvedFit = item.fit === "contain" ? "contain" : "cover";
 
     // Версии базы (spec_13 §5) — ротация по циклам; пусто → фолбэк на url/kind (§8.3).
-    const baseVersions = this.resolveVersions(item.baseVersions);
+    // spec_15 §5: каждая версия может нести виджет (селектор ролика по сигналу).
+    const baseVersions = this.resolveBaseVersions(item.baseVersions);
 
     // Альфа-слои v2; если их нет, но задан legacy-overlay — синтезируем один слой
     // (adzone/fullscreen по overlayTarget), чтобы был единый путь рендера (§6.1a).
