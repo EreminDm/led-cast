@@ -23,6 +23,7 @@ export interface Player {
   id: string;
   name: string;
   city: string;
+  timezone?: string; // IANA-таймзона экрана для местного времени виджетов (spec_15 §6); пусто = TZ парка
   mode?: PlayerMode; // пусто = push (обратная совместимость)
   baseUrl: string;
   apiToken?: string;

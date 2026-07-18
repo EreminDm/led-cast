@@ -182,7 +182,7 @@ func TestCompileBundleTimeWidget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "pw", Name: "pw", Mode: model.PlayerModePull, AdSlots: 12}))
+	must(st.SavePlayer(model.Player{ID: "pw", Name: "pw", Mode: model.PlayerModePull, AdSlots: 12, Timezone: "Europe/Moscow"}))
 	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
 	must(st.SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
 	must(st.SaveAsset(model.Asset{ID: "morning", PartnerID: "kro", Kind: "video", Name: "morning.mp4", Path: "lib/morning.mp4", SHA256: "sha-morning", Size: 90, DurSec: 8}))
@@ -215,6 +215,10 @@ func TestCompileBundleTimeWidget(t *testing.T) {
 	w := it.BaseVersions[0].Widget
 	if w == nil || w.Type != model.WidgetTimeOfDay || w.TimeOfDay == nil {
 		t.Fatalf("widget missing: %+v", w)
+	}
+	// Таймзона экрана штампуется из player.Timezone (spec_15 §6).
+	if w.TimeOfDay.TZ != "Europe/Moscow" {
+		t.Fatalf("screen tz not stamped: %q", w.TimeOfDay.TZ)
 	}
 	if len(w.TimeOfDay.Slots) != 1 || w.TimeOfDay.Slots[0].AssetSha != "sha-morning" ||
 		w.TimeOfDay.Slots[0].FromMin != 360 || w.TimeOfDay.Slots[0].Label != "Утро" {

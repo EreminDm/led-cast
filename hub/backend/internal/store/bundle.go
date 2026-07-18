@@ -36,6 +36,16 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 		adSlots = pconf.AdSlots
 	}
 
+	// Таймзона экрана для time_of_day-виджета (spec_15 §6): своя у экрана (pconf.Timezone)
+	// либо TZ парка (settings). Штампуется в план — плеер оценивает окна в ней, не
+	// завися от часового пояса устройства. Пусто → плеер берёт свою локаль.
+	screenTZ := strings.TrimSpace(pconf.Timezone)
+	if screenTZ == "" {
+		if st, err := s.GetSettings(); err == nil {
+			screenTZ = st.TZ
+		}
+	}
+
 	bundle := model.PlanBundle{
 		PlayerID:    playerID,
 		HorizonDays: horizonDays,
@@ -123,7 +133,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 			if len(slots) == 0 {
 				return nil
 			}
-			return &model.PlanWidget{Type: w.Type, TimeOfDay: &model.PlanTimeOfDayWidget{Slots: slots}}
+			return &model.PlanWidget{Type: w.Type, TimeOfDay: &model.PlanTimeOfDayWidget{TZ: screenTZ, Slots: slots}}
 		case model.WidgetTemperature:
 			if w.Temperature == nil {
 				return nil

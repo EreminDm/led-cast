@@ -14,6 +14,7 @@ type Player struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	City     string `json:"city"`
+	Timezone string `json:"timezone,omitempty"` // IANA-таймзона экрана для местного времени виджетов (spec_15 §6); пусто = TZ парка
 	Mode     string `json:"mode"`               // push | pull (spec_7.2 §3.1); пусто = push
 	BaseURL  string `json:"baseUrl"`            // адрес плеера для remote API, напр. http://10.0.0.5:8080 (только push)
 	APIToken string `json:"apiToken,omitempty"` // bearer-токен плеера (spec_2 §6); секрет

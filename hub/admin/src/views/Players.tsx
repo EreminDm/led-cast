@@ -390,6 +390,9 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
         <Field label="Город">
           <input className="input" value={p.city} placeholder="Almaty" onChange={(e) => set({ city: e.target.value })} />
         </Field>
+        <Field label="Таймзона (виджеты)">
+          <input className="input" value={p.timezone ?? ""} placeholder="пусто = TZ парка (напр. Asia/Almaty)" onChange={(e) => set({ timezone: e.target.value })} />
+        </Field>
         <Field label="Режим раздачи">
           <div className="flex gap-2">
             {(["push", "pull"] as const).map((m) => (
