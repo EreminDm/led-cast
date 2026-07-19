@@ -123,7 +123,11 @@ export interface ResolvedPlaylist {
 // Parent → zone.
 export type ParentMessage =
   | { source: "ledcast-parent"; type: "setPlaylist"; zoneId: string; playlist: ResolvedPlaylist }
-  | { source: "ledcast-parent"; type: "swap"; zoneId: string; assetId: string };
+  | { source: "ledcast-parent"; type: "swap"; zoneId: string; assetId: string }
+  // Показания t° для температурного виджета (spec_14 §7/§8): зоны — изолированные
+  // iframe со своим JS-контекстом, поэтому погоду надо доставлять в них явно, как
+  // плейлист (иначе выбор ролика в зоне видит пустой кэш и играет базу).
+  | { source: "ledcast-parent"; type: "setWeather"; readings: WeatherReading[] };
 
 // Zone → parent.
 export type ZoneMessage =

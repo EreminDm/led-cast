@@ -5,7 +5,7 @@ import { AlphaRenderer } from "./alpha";
 import { captureScreen } from "./capture";
 import type { AssetCatalog } from "./assets";
 import type { PlayInfo } from "./analytics";
-import type { ResolvedPlaylist } from "./zones/protocol";
+import type { ResolvedPlaylist, WeatherReading } from "./zones/protocol";
 import { isZoneMessage } from "./zones/protocol";
 
 export interface CompositorCallbacks {
@@ -28,6 +28,7 @@ export class Compositor {
   private zoneEls = new Map<string, HTMLIFrameElement>();
   private readyZones = new Set<string>();
   private pendingPlaylists = new Map<string, ResolvedPlaylist>();
+  private lastWeather: WeatherReading[] = []; // последние t° — форвардим в зоны и дошлём новым по ready (spec_14)
 
   // Геометрия текущей композиции — для full-screen скриншотов аналитики (spec_5).
   private zones: Zone[] = [];
@@ -111,6 +112,16 @@ export class Compositor {
     this.postToZone(zoneId, { source: "ledcast-parent", type: "swap", zoneId, assetId });
   }
 
+  // Разослать показания t° во все зоны (spec_14 §7/§8): зоны — изолированные iframe,
+  // выбор ролика температурным виджетом идёт внутри них, поэтому кэш надо доставить
+  // явно. Кэшируем — новую/перезагруженную зону догоним по её ready.
+  setWeather(readings: WeatherReading[]): void {
+    this.lastWeather = readings ?? [];
+    for (const zoneId of this.readyZones) {
+      this.postToZone(zoneId, { source: "ledcast-parent", type: "setWeather", readings: this.lastWeather });
+    }
+  }
+
   // Хард-перезагрузка iframe зоны (команда reloadZone). После reload зона
   // снова пришлёт ready → перешлём pending-плейлист.
   reloadZone(zoneId: string): void {
@@ -144,6 +155,10 @@ export class Compositor {
         const pending = this.pendingPlaylists.get(zoneId);
         if (pending) {
           this.postToZone(zoneId, { source: "ledcast-parent", type: "setPlaylist", zoneId, playlist: pending });
+        }
+        // Догоняем зону текущими t° (spec_14): она могла смонтироваться после опроса погоды.
+        if (this.lastWeather.length) {
+          this.postToZone(zoneId, { source: "ledcast-parent", type: "setWeather", readings: this.lastWeather });
         }
         break;
       }

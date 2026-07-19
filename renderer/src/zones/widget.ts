@@ -44,9 +44,15 @@ export function selectByTime(w: ResolvedWidget, nowMin: number): ResolvedTimeSlo
 
 // Последние известные t° по городам (spec_14 §7/§8): обновляются поллером main.ts,
 // читаются при выборе базы. screen-показание — для citySource=screen.
+// Последние известные t° по городам (spec_14 §7/§8). Живёт в контексте зоны-iframe:
+// parent (compositor) доставляет показания сюда сообщением setWeather (см. runtime.ts),
+// выбор базы читает их здесь же. screen-показание — для citySource=screen.
 let weatherReadings: WeatherReading[] = [];
 export function setWeather(rs: WeatherReading[]): void {
   weatherReadings = rs ?? [];
+}
+function readings(): WeatherReading[] {
+  return weatherReadings;
 }
 
 // weatherFor возвращает показание для виджета (spec_14 §3): screen → город экрана;
@@ -56,9 +62,9 @@ function weatherFor(w: ResolvedWidget): WeatherReading | null {
   if (!t) return null;
   if (t.citySource === "fixed" && t.fixedCity) {
     const key = t.fixedCity.trim().toLowerCase();
-    return weatherReadings.find((r) => r.city.trim().toLowerCase() === key) ?? null;
+    return readings().find((r) => r.city.trim().toLowerCase() === key) ?? null;
   }
-  return weatherReadings.find((r) => r.screen) ?? null;
+  return readings().find((r) => r.screen) ?? null;
 }
 
 // freshTempFor — свежая (не stale, не старше staleAfterMin) t° города виджета

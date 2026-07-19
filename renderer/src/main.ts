@@ -4,7 +4,6 @@ import { AssetCatalog } from "./assets";
 import { Analytics } from "./analytics";
 import { DEFAULT_COMPOSITION, RENDERER_VERSION } from "./config";
 import { WsClient } from "./ws";
-import { setWeather } from "./zones/widget";
 import type { Composition, Playlist } from "./types";
 import type { WeatherReading } from "./zones/protocol";
 
@@ -93,8 +92,8 @@ ws = new WsClient({
 // ним. Раз в 5 мин — t° меняется медленно; ошибка → сохраняем прежнее (офлайн).
 async function pollWeather() {
   try {
-    const r = await fetch("/api/weather");
-    if (r.ok) setWeather((await r.json()) as WeatherReading[]);
+    const r = await fetch("/api/weather", { cache: "no-store" });
+    if (r.ok) compositor.setWeather((await r.json()) as WeatherReading[]);
   } catch {
     /* сохраняем прежние показания */
   }
@@ -109,7 +108,7 @@ async function boot() {
     console.warn("[ledcast] asset catalog refresh failed", e);
   }
   void pollWeather();
-  window.setInterval(() => void pollWeather(), 5 * 60 * 1000);
+  window.setInterval(() => void pollWeather(), 30 * 1000); // t° меняется медленно, но опрос локальный и дешёвый — держим кэш свежим, чтобы не залипать между сменами конфига/показаний
   ws.connect();
 }
 

@@ -1,5 +1,6 @@
 import { ZonePlayer } from "./player";
 import { isParentMessage, type ZoneMessage } from "./protocol";
+import { setWeather } from "./widget";
 
 // mountPlaylistZone — рантайм зоны-плейлиста (ad). Слушает команды parent'а
 // (setPlaylist/swap), играет с кроссфейдом, репортит статус наверх (§5.2).
@@ -22,6 +23,8 @@ export function mountPlaylistZone(root: HTMLElement): void {
       player.setPlaylist(d.playlist);
     } else if (d.type === "swap") {
       player.swapTo(d.assetId);
+    } else if (d.type === "setWeather") {
+      setWeather(d.readings); // t° для температурного виджета (spec_14) — в кэш этого iframe
     }
   });
 

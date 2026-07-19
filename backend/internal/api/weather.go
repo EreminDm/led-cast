@@ -17,5 +17,8 @@ func (s *server) getWeather(w http.ResponseWriter, _ *http.Request) {
 	if out == nil {
 		out = []hubagent.WeatherReading{}
 	}
+	// t° живая и меняется — запрещаем кэширование, иначе браузер отдаёт рендереру
+	// устаревший ответ (напр. пустой [] с момента, когда город экрана был не задан).
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
 }
