@@ -1229,6 +1229,63 @@ const CREATIVE_KIND: Record<string, string> = {
   alpha_fullscreen: "альфа на весь экран",
 };
 
+const WIDGET_LABEL: Record<string, string> = {
+  time_of_day: "по времени",
+  temperature: "по t°",
+};
+
+// fmtMin — минуты от полуночи → HH:MM (окна виджета time_of_day, spec_15 §3).
+function fmtMin(m: number): string {
+  const h = Math.floor(m / 60) % 24;
+  const min = ((m % 60) + 60) % 60;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
+// WidgetSummary — читаемая сводка виджета версии для деталей кампании: окна времени
+// или пороги температуры с целевыми роликами и фолбэком на базу (spec_14/15).
+function WidgetSummary({ widget, assetName }: { widget: Widget; assetName: (id?: string) => string }) {
+  if (widget.type === "time_of_day") {
+    const tod = widget.timeOfDay;
+    const slots = tod?.slots ?? [];
+    return (
+      <div className="mt-1.5 space-y-0.5 text-xs text-white/60">
+        {slots.map((s, i) => (
+          <div key={i} className="flex items-center gap-1.5">
+            <span className="tabular-nums text-white/40">{fmtMin(s.fromMin)}–{fmtMin(s.toMin)}</span>
+            <span className="text-white/30">→</span>
+            <span className="truncate">{assetName(s.assetId)}</span>
+            {s.label && <span className="text-white/30">· {s.label}</span>}
+          </div>
+        ))}
+        <div className="text-white/30">вне окон → базовый ролик версии</div>
+      </div>
+    );
+  }
+  if (widget.type === "temperature") {
+    const t = widget.temperature;
+    const ths = t?.thresholds ?? [];
+    return (
+      <div className="mt-1.5 space-y-0.5 text-xs text-white/60">
+        <div className="text-white/30">
+          город: {t?.citySource === "fixed" ? (t?.fixedCity || "не задан") : "экрана"}
+          {t?.staleAfterMin ? ` · устаревает через ${t.staleAfterMin} мин` : ""}
+          {t?.hysteresisC ? ` · гистерезис ±${t.hysteresisC}°` : ""}
+        </div>
+        {[...ths].sort((a, b) => b.atOrAboveC - a.atOrAboveC).map((th, i) => (
+          <div key={i} className="flex items-center gap-1.5">
+            <span className="tabular-nums text-white/40">≥ {th.atOrAboveC}°</span>
+            <span className="text-white/30">→</span>
+            <span className="truncate">{assetName(th.assetId)}</span>
+            {th.label && <span className="text-white/30">· {th.label}</span>}
+          </div>
+        ))}
+        <div className="text-white/30">ниже порогов → базовый ролик версии</div>
+      </div>
+    );
+  }
+  return null;
+}
+
 function CampaignDetail({
   campaign,
   players,
@@ -1251,14 +1308,22 @@ function CampaignDetail({
 
   const [mainAsset, setMainAsset] = useState<Asset | null>(null);
   const [overlayAsset, setOverlayAsset] = useState<Asset | null>(null);
+  // Карта id→ассет партнёра: имена для версий базы и целей виджета/альфа-слоёв.
+  const [assetMap, setAssetMap] = useState<Record<string, Asset>>({});
 
   useEffect(() => {
     if (!campaign.partnerId) return;
     api.partnerAssets(campaign.partnerId).then((assets) => {
+      setAssetMap(Object.fromEntries(assets.map((a) => [a.id, a])));
       setMainAsset(assets.find((a) => a.id === campaign.creative?.assetId) ?? null);
       setOverlayAsset(assets.find((a) => a.id === campaign.creative?.overlayAssetId) ?? null);
     }).catch(() => {});
   }, [campaign.partnerId, campaign.creative?.assetId, campaign.creative?.overlayAssetId]);
+
+  const cr = campaign.creative;
+  const base = cr?.base ?? [];
+  const alpha = cr?.alpha ?? [];
+  const assetName = (id?: string) => (id ? assetMap[id]?.name ?? id : "—");
 
   return (
     <div
@@ -1375,6 +1440,75 @@ function CampaignDetail({
             </div>
           )}
         </div>
+
+        {/* Параметры слота (spec_13 §4) */}
+        <div className="border-t border-white/10 pt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+          <div>
+            <div className="text-xs text-white/40 mb-1">Длительность слота</div>
+            <div>{cr?.durSec && cr.durSec > 0 ? `${cr.durSec} с` : "по длине ролика"}</div>
+          </div>
+          <div>
+            <div className="text-xs text-white/40 mb-1">Заполнение</div>
+            <div>{cr?.fit === "contain" ? "вписать (contain)" : "заполнить (cover)"}</div>
+          </div>
+        </div>
+
+        {/* Версии базового ролика + виджеты (spec_13 §5, spec_14/15) */}
+        <div className="border-t border-white/10 pt-4">
+          <div className="text-xs text-white/40 mb-3">Версии базового ролика ({base.length})</div>
+          <div className="space-y-2">
+            {base.map((v, i) => (
+              <div key={i} className="rounded bg-white/5 px-2.5 py-2 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className="text-white/30 text-xs shrink-0">#{i + 1}</span>
+                  <span className="flex-1 truncate" title={assetName(v.assetId)}>{assetName(v.assetId)}</span>
+                  {v.label && <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-white/60 shrink-0">{v.label}</span>}
+                  {v.widget && (
+                    <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] text-sky-200 shrink-0">
+                      {WIDGET_LABEL[v.widget.type] ?? v.widget.type}
+                    </span>
+                  )}
+                </div>
+                {v.widget && <WidgetSummary widget={v.widget} assetName={assetName} />}
+              </div>
+            ))}
+            {base.length === 0 && <div className="text-xs text-white/30">Версии не заданы.</div>}
+          </div>
+        </div>
+
+        {/* Альфа-слои (spec_13 §6) */}
+        {alpha.length > 0 && (
+          <div className="border-t border-white/10 pt-4">
+            <div className="text-xs text-white/40 mb-3">Альфа-слои ({alpha.length})</div>
+            <div className="space-y-2">
+              {alpha.map((l, i) => (
+                <div key={i} className="rounded bg-white/5 px-2.5 py-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className="text-white/30 text-xs shrink-0">#{i + 1}</span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-white/60 shrink-0">{PLACEMENT_LABEL[l.placement]}</span>
+                    <span className="text-white/40 text-xs">{l.source === "api" ? "API" : "локальный"}</span>
+                    {l.placement === "regions" && (l.regions?.length ?? 0) > 0 && (
+                      <span className="text-white/30 text-xs">· {l.regions?.length} обл.</span>
+                    )}
+                  </div>
+                  {l.source === "api" ? (
+                    <div className="mt-1 text-xs text-white/50 truncate" title={l.apiUrl}>{l.apiUrl || "URL не задан"}</div>
+                  ) : (
+                    <div className="mt-1 space-y-0.5 text-xs text-white/60">
+                      {(l.versions ?? []).map((v, j) => (
+                        <div key={j} className="flex items-center gap-1.5">
+                          <span className="text-white/30">v{j + 1}</span>
+                          <span className="truncate">{assetName(v.assetId)}</span>
+                          {v.label && <span className="text-white/30">· {v.label}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Экраны */}
         <div className="border-t border-white/10 pt-4">
