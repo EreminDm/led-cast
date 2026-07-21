@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"ledcasthub/internal/licensedclient"
 	"ledcasthub/internal/model"
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/playerapi"
@@ -230,8 +231,18 @@ func (s *server) playerPlaylist(w http.ResponseWriter, r *http.Request) {
 // из настроек. Медиа адресуются по sha256, serverTime — из hubclock (7.1).
 func (s *server) playerPlan(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if _, err := s.d.Store.GetPlayer(id); err != nil {
+	p, err := s.d.Store.GetPlayer(id)
+	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
+		return
+	}
+	// Гейт лицензии (spec_17 §8.1). 409 ложится точно в существующее поведение
+	// плеера: tryFetch логирует ошибку и НЕ трогает текущий план — экран
+	// продолжает играть последнее, что применил, ротация дня работает, ничего
+	// не чернеет. Поэтому «заморозка» почти не потребовала кода на плеере.
+	if reason, blocked := licenseBlocked(p); blocked {
+		writeAPIError(w, http.StatusConflict, "LICENSE_BLOCKED",
+			licensedclient.HumanReason(reason), map[string]any{"reason": reason})
 		return
 	}
 	cfg, err := s.d.Store.GetSettings()

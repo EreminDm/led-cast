@@ -86,7 +86,8 @@ func (s *Store) migrate() error {
 // ListPlayers возвращает все плееры, отсортированные по имени.
 func (s *Store) ListPlayers() ([]model.Player, error) {
 	rows, err := s.db.Query(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
-		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,'') FROM players ORDER BY name`)
+		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,''),
+		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,'') FROM players ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +106,8 @@ func (s *Store) ListPlayers() ([]model.Player, error) {
 // GetPlayer читает один плеер; sql.ErrNoRows если нет.
 func (s *Store) GetPlayer(id string) (model.Player, error) {
 	row := s.db.QueryRow(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
-		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,'') FROM players WHERE id = ?`, id)
+		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,''),
+		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,'') FROM players WHERE id = ?`, id)
 	return scanPlayer(row)
 }
 
@@ -125,15 +127,27 @@ func (s *Store) SavePlayer(p model.Player) error {
 		created = p.CreatedAt.UTC().Format(time.RFC3339)
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, timezone)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, timezone, license_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, city=excluded.city, base_url=excluded.base_url,
 			api_token=excluded.api_token, ad_zone_id=excluded.ad_zone_id, ad_slots=excluded.ad_slots,
 			mode=excluded.mode, pull_token=excluded.pull_token,
 			width=excluded.width, height=excluded.height, blocks=excluded.blocks, orientation=excluded.orientation,
-			timezone=excluded.timezone`,
-		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken, p.Width, p.Height, screenBlocksCSV(p.Blocks), p.Orientation, p.Timezone)
+			timezone=excluded.timezone, license_key=excluded.license_key`,
+		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken, p.Width, p.Height, screenBlocksCSV(p.Blocks), p.Orientation, p.Timezone, p.LicenseKey)
+	return err
+}
+
+// SetLicenseVerdict кэширует вердикт лицензионного сервиса (spec_17 §11.2).
+//
+// Пишется только тут — при ретрансляции хартбита; форма экрана эти поля не
+// трогает (см. ON CONFLICT в SavePlayer). Иначе сохранение настроек экрана
+// затирало бы наблюдение, и гейт на /plan начал бы судить по пустому значению.
+func (s *Store) SetLicenseVerdict(id, state, checkedAt, expiresAt string) error {
+	_, err := s.db.Exec(`UPDATE players
+		SET license_state = ?, license_checked_at = ?, license_expires_at = ?
+		WHERE id = ?`, state, checkedAt, expiresAt, id)
 	return err
 }
 
@@ -194,7 +208,8 @@ func scanPlayer(sc scanner) (model.Player, error) {
 	var seen, created, blocks string
 	if err := sc.Scan(&p.ID, &p.Name, &p.City, &p.BaseURL, &p.APIToken, &p.AdZoneID,
 		&p.AdSlots, &p.Status, &seen, &created, &p.Mode, &p.PullToken,
-		&p.Width, &p.Height, &blocks, &p.Orientation, &p.Timezone); err != nil {
+		&p.Width, &p.Height, &blocks, &p.Orientation, &p.Timezone,
+		&p.LicenseKey, &p.LicenseState, &p.LicenseCheckedAt, &p.LicenseExpiresAt); err != nil {
 		return p, err
 	}
 	p.Blocks = parseScreenBlocks(blocks)

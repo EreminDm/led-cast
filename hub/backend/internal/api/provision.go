@@ -23,18 +23,23 @@ type provisionBundle struct {
 	NATSURL   string `json:"natsUrl"`             // публичный URL брокера (--nats-public-url)
 	Subject   string `json:"subject"`             // ledcast.pl.<id> — плеер подписан только на него
 	NATSCreds string `json:"natsCreds,omitempty"` // содержимое <id>.creds, если hub им управляет
+	// LicenseKey — ключ лицензии экрана (spec_17 §11.2) → LEDCAST_LICENSE_KEY
+	// в /etc/ledcast/hub.env. Не секрет (§5), но едет тем же путём, что и
+	// остальная конфигурация, чтобы оператор переносил всё за один раз.
+	LicenseKey string `json:"licenseKey,omitempty"`
 }
 
 // buildProvision собирает конфиг-бандл из настроек, флагов и (опц.) creds-файла.
 func (s *server) buildProvision(p model.Player) provisionBundle {
 	cfg, _ := s.d.Store.GetSettings()
 	b := provisionBundle{
-		PlayerID:  p.ID,
-		Mode:      p.Mode,
-		HubURL:    cfg.PublicBaseURL,
-		PullToken: p.PullToken,
-		NATSURL:   s.d.NATSPublicURL,
-		Subject:   notify.SubjectFor(p.ID),
+		PlayerID:   p.ID,
+		Mode:       p.Mode,
+		HubURL:     cfg.PublicBaseURL,
+		PullToken:  p.PullToken,
+		NATSURL:    s.d.NATSPublicURL,
+		Subject:    notify.SubjectFor(p.ID),
+		LicenseKey: p.LicenseKey,
 	}
 	// Per-player NATS-creds (nkey/JWT: sub своего subject, publish запрещён) —
 	// deploy-выбор (spec_7.9 §4). Если hub хранит их файлами <id>.creds, отдаём

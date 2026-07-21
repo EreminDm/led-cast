@@ -17,6 +17,7 @@ import (
 	"ledcasthub/internal/api"
 	"ledcasthub/internal/distribute"
 	"ledcasthub/internal/hubclock"
+	"ledcasthub/internal/licensedclient"
 	"ledcasthub/internal/media"
 	"ledcasthub/internal/model"
 	"ledcasthub/internal/notify"
@@ -49,6 +50,9 @@ func main() {
 	natsPublicURL := flag.String("nats-public-url", "", "публичный URL брокера для конфига плеера в /provision (spec_7.9 §4.1); пусто = значение --nats-url")
 	natsCredsDir := flag.String("nats-creds-dir", os.Getenv("LEDCAST_NATS_CREDS_DIR"), "каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём")
 	weatherURL := flag.String("weather-url", os.Getenv("WEATHER_URL"), "URL weather-сервиса для температурного виджета (spec_14 §7), напр. http://weather:8090; пусто = фича выключена")
+	licensedURL := flag.String("licensed-url", os.Getenv("LICENSED_URL"), "URL лицензионного сервиса (spec_17 §11.2), напр. http://licensed:9091; пусто = лицензирование выключено")
+	licensedToken := flag.String("licensed-token", os.Getenv("LICENSED_HUB_TOKEN"), "общий секрет hub → лицензионный сервис (spec_17 §9.3)")
+	hubID := flag.String("hub-id", os.Getenv("LEDCAST_HUB_ID"), "имя этого хаба в журнале лицензий; пусто = hostname")
 	flag.Parse()
 
 	// natsPublicURL по умолчанию совпадает с адресом, к которому подключается сам
@@ -133,6 +137,7 @@ func main() {
 		NATSPublicURL: *natsPublicURL,
 		NATSCredsDir:  *natsCredsDir,
 		Weather:       weatherclient.New(*weatherURL),
+		Licensed:      licensedclient.New(*licensedURL, *licensedToken, hubName(*hubID)),
 	})
 
 	srv := &http.Server{
@@ -248,4 +253,18 @@ func pingLoop(ctx context.Context, db *store.Store, every, offlineAfter time.Dur
 			sweep()
 		}
 	}
+}
+
+// hubName — имя хаба для журнала лицензий (spec_17 §7.1). Пусто → hostname:
+// пометка нужна, только когда хабов станет несколько, и до тех пор она должна
+// заполняться сама, не требуя ещё одной обязательной переменной окружения.
+func hubName(explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "hub"
+	}
+	return host
 }

@@ -14,6 +14,7 @@ import (
 
 	"ledcasthub/internal/distribute"
 	"ledcasthub/internal/hubclock"
+	"ledcasthub/internal/licensedclient"
 	"ledcasthub/internal/media"
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/static"
@@ -38,6 +39,10 @@ type Deps struct {
 	NATSPublicURL string                // публичный URL брокера для конфига плеера (spec_7.9 §4.1); в /provision
 	NATSCredsDir  string                // каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём
 	Weather       *weatherclient.Client // клиент к weather-сервису (spec_14 §7); nil/пустой BaseURL = фича выключена
+	// Licensed — клиент к лицензионному сервису (spec_17 §11.2); nil/пустой
+	// BaseURL = лицензирование выключено, парк работает как раньше.
+	// UI суперадминки хаб НЕ проксирует: через него туда пути нет (§9.3).
+	Licensed *licensedclient.Client
 }
 
 // Router собирает корневой http.Handler: /api/* + /media/* + admin-SPA.
@@ -61,6 +66,9 @@ func Router(d Deps) http.Handler {
 			pp.Get("/players/{id}/plan", s.playerPlan)                         // недельный бандл (spec_7.2)
 			pp.With(s.limitReport).Post("/players/{id}/report", s.serveReport) // приём снапшота (spec_7.8)
 			pp.Get("/players/{id}/weather", s.playerWeather)                   // t° города экрана для виджета (spec_14 §7)
+			// Лицензионный хартбит (spec_17 §7.1): тот же pull-токен, что и у
+			// /plan — ничего нового провижинить плееру не нужно.
+			pp.Post("/players/{id}/license", s.serveLicense)
 		})
 
 		// Админский control-plane: мутации под --api-token (чтения открыты, как

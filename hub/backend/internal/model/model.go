@@ -35,6 +35,16 @@ type Player struct {
 	// ответах API (json:"-"); отдаётся только через /provision и /rotate-token.
 	// Генерируется сервером при создании pull-плеера; клиент его не задаёт.
 	PullToken string `json:"-"`
+	// LicenseKey — лицензионный ключ экрана (spec_17). Задаёт оператор; уезжает
+	// в /provision и дальше в LEDCAST_LICENSE_KEY на самом экране. Не секрет
+	// (spec_17 §5), поэтому сериализуется обычным образом.
+	LicenseKey string `json:"licenseKey,omitempty"`
+	// Ниже — КЭШ вердикта лицензионного сервиса, а не настройка. Обновляется,
+	// когда hub ретранслирует хартбит плеера; читается гейтом на /plan, чтобы
+	// не ходить в сервис на каждый поллинг парка.
+	LicenseState     string `json:"licenseState,omitempty"`     // ok | conflict | revoked | … ; пусто = не проверялась
+	LicenseCheckedAt string `json:"licenseCheckedAt,omitempty"` // RFC3339
+	LicenseExpiresAt string `json:"licenseExpiresAt,omitempty"` // RFC3339, срок текущей аренды
 }
 
 // Статусы плеера по последнему пингу (spec_6 §4.1).
@@ -206,7 +216,7 @@ type WidgetType string
 
 const (
 	WidgetTemperature WidgetType = "temperature" // spec_14: по порогам уличной t°
-	WidgetTimeOfDay   WidgetType = "time_of_day"  // spec_15: по времени суток экрана
+	WidgetTimeOfDay   WidgetType = "time_of_day" // spec_15: по времени суток экрана
 )
 
 // Widget — селектор ролика внутри версии по сигналу (spec_14/15 §2). Композитится с
@@ -222,7 +232,7 @@ type Widget struct {
 // Источник города для температурного виджета (spec_14 §3).
 const (
 	CitySourceScreen = "screen" // город экрана/конструкции показа (по умолчанию)
-	CitySourceFixed  = "fixed"   // фиксированный город для всех экранов кампании
+	CitySourceFixed  = "fixed"  // фиксированный город для всех экранов кампании
 )
 
 // WidgetMaxThresholds — лимит порогов температурного виджета (spec_14 §3): до 5
@@ -237,10 +247,10 @@ const DefaultStaleAfterMin = 60
 // городе экрана выбираем ролик. База (ниже первого порога / t° неизвестна) = AssetID
 // версии — отдельного поля нет. Пороги строго по возрастанию.
 type TemperatureWidget struct {
-	CitySource    string          `json:"citySource"`           // screen | fixed
-	FixedCity     string          `json:"fixedCity,omitempty"`  // при citySource=fixed
-	Thresholds    []TempThreshold `json:"thresholds"`           // 1..5, по возрастанию atOrAboveC
-	StaleAfterMin int             `json:"staleAfterMin"`        // 0 → DefaultStaleAfterMin
+	CitySource    string          `json:"citySource"`            // screen | fixed
+	FixedCity     string          `json:"fixedCity,omitempty"`   // при citySource=fixed
+	Thresholds    []TempThreshold `json:"thresholds"`            // 1..5, по возрастанию atOrAboveC
+	StaleAfterMin int             `json:"staleAfterMin"`         // 0 → DefaultStaleAfterMin
 	HysteresisC   float64         `json:"hysteresisC,omitempty"` // анти-дребезг на границе (§3), 0=выкл
 }
 
@@ -365,7 +375,7 @@ type Quad struct {
 type AlphaLayer struct {
 	ID        string            `json:"id"`
 	Placement AlphaPlacement    `json:"placement"`
-	Regions   []Quad            `json:"regions,omitempty"`  // при placement=regions: ≥1 фигура
+	Regions   []Quad            `json:"regions,omitempty"` // при placement=regions: ≥1 фигура
 	Source    AlphaSource       `json:"source"`
 	Versions  []CreativeVersion `json:"versions,omitempty"` // при source=local: ≥1 версия (ротация §5)
 	APIURL    string            `json:"apiUrl,omitempty"`   // при source=api (spec_14)
