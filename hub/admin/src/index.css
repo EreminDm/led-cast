@@ -1,5 +1,326 @@
 @import "tailwindcss";
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   Шрифты (spec_16 T16.2). Свои, не с CDN: парк может стоять без внешнего
+   интернета, а подмена системным шрифтом ломает вёрстку плотных таблиц.
+
+   Оба семейства — вариативные: одна ось `wght` вместо восьми статических файлов.
+   Manrope 200–800 покрывает требуемые 400/500/600/700/800, Roboto Mono 100–700
+   покрывает 400/500/700. Сабсеты — латиница и кириллица (+ext); греческий и
+   вьетнамский не грузим.
+
+   Лицензии и происхождение файлов: src/fonts/LICENSE.md.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/manrope-cyrillic-ext.woff2") format("woff2");
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F,
+    U+FE2E-FE2F;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/manrope-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/manrope-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF,
+    U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("./fonts/manrope-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Дыры в Manrope и Roboto Mono. Закрываются одним подрезанным Inter (4 КБ).
+
+   Первая — десять казахских букв: Ғ ғ Қ қ Ң ң Ұ ұ Ә ә.
+   Город в hub вводится текстом, сеть казахстанская, значит «Қарағанды» будет
+   набрано неизбежно. Без этого правила подмену выбирает ОС — на каждой машине
+   свою. Здесь она прибита: Inter, подрезанный ровно до этих знаков (2.4 КБ),
+   объявлен тем же семейством `Manrope`.
+
+   Семейство здесь ОТДЕЛЬНОЕ, и это не стилистика, а единственное, что работает.
+   Проверено headless-Chrome: если объявить запасное тем же именем `Manrope`,
+   браузер его не загружает вообще — внутри одного семейства начертание
+   выбирается по весу и стилю, и до правила с нужным unicode-range очередь не
+   доходит. Подрезка рядов Manrope под нужные кодпойнты тоже не помогает: файл
+   так и не запрашивается. В одиночку то же правило работает — дело именно в
+   конкуренции начертаний под одним именем.
+
+   Поэтому запасное стоит в стеке `--font-sans` сразу после Manrope. Chrome
+   не находит глиф в Manrope, идёт к следующему семейству и попадает сюда —
+   раньше на этом шаге он уходил в системный шрифт.
+
+   Вторая дыра — стрелки: `→` нет НИ В ОДНОМ из двух шрифтов, а он стоит в
+   десятке мест, включая фразы для оператора («вне окон → базовый ролик»,
+   «push (hub → экран)»). `↑ ↓` нет в Roboto Mono. Скриншоты этого не показывали:
+   macOS подставляет свои, и вёрстка выглядела целой. Найдено проверкой `cmap`,
+   а не глазами — как и в случае с казахским.
+
+   `✕` (U+2715) не нашлось и в Inter; в коде он заменён на `×` (U+00D7), который
+   есть в обоих основных шрифтах. */
+@font-face {
+  font-family: "Manrope KK";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("./fonts/inter-fallback.woff2") format("woff2");
+  unicode-range: U+0492-0493, U+049A-049B, U+04A2-04A3, U+04B0-04B1,
+    U+04D8-04D9, U+2190-2193, U+21BB, U+2713;
+}
+
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/robotomono-cyrillic-ext.woff2") format("woff2");
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F,
+    U+FE2E-FE2F;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/robotomono-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/robotomono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF,
+    U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/robotomono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Токены дизайн-системы (spec_16 T16.1).
+   Зеркало коллекции Figma `Hub / Dark` — те же имена, те же значения.
+   Источник истины по значениям: design/DESIGN.md § Design Tokens.
+
+   Объявлены дважды намеренно:
+   - в `@theme` с префиксом `--color-*` — из них Tailwind генерирует утилиты
+     (`bg-surface`, `text-muted`, `border-line`);
+   - в `:root` короткими именами — чтобы `var(--primary)` из Dev Mode Figma
+     вставлялся в код как есть, без переименования.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+@theme {
+  /* поверхности — графит, никогда не чистый чёрный; шелл темнее рабочей области */
+  --color-canvas: #141619;
+  --color-surface: #1a1d21;
+  --color-surface-soft: #202429;
+  --color-surface-muted: #1e2126;
+  --color-sidebar: #0d0e10;
+  --color-header: #0d0e10;
+
+  /* таблицы */
+  --color-table-header: #1e2126;
+  --color-row-zebra: #17191d;
+  --color-row-hover: #202429;
+  --color-row-selected: #241614;
+
+  /* текст */
+  --color-text: #e8eaed;
+  --color-text-muted: #8b9198;
+  --color-text-soft: #666c73;
+  --color-text-inverse: #0d0e10;
+
+  /* линии */
+  --color-line: #26292e;
+  --color-line-soft: #1e2126;
+  --color-line-strong: #3a3e45;
+
+  /* акцент — единственный сильный цвет */
+  --color-primary: #ff3d24;
+  --color-primary-hover: #ff5940;
+  --color-primary-soft: #2a1512;
+  --color-primary-border: #4a2018;
+  --color-focus-ring: #ff7a66;
+
+  /* нейтральные контролы */
+  --color-neutral-soft: #1e2126;
+  --color-neutral-border: #3a3e45;
+
+  /* статусы — только для настоящих состояний */
+  --color-success: #35d07f;
+  --color-success-soft: #10251a;
+  --color-success-border: #1d4433;
+  --color-warning: #ffb020;
+  --color-warning-soft: #2a1f0a;
+  --color-warning-border: #4a3612;
+  --color-danger: #ff2d55;
+  --color-danger-soft: #2a1019;
+  --color-danger-border: #4a1b2c;
+  --color-offline: #6b7178;
+  --color-offline-soft: #1e2126;
+  --color-offline-border: #3a3e45;
+
+  --color-highlight: #3a3210;
+  --color-tooltip-bg: #e8eaed;
+  --color-tooltip-text: #0d0e10;
+
+  /* графики */
+  --color-chart-capacity: #2a1512;
+  --color-chart-demand: #ff3d24;
+  --color-chart-grid: #26292e;
+  --color-chart-axis: #666c73;
+  --color-chart-selected: #1e2126;
+
+  /* идентичность партнёра — единственное место, где оттенок означает
+     принадлежность, а не состояние (DESIGN.md § The one exception) */
+  --color-partner-1: #3d6b85;
+  --color-partner-2: #8a4550;
+  --color-partner-3: #47755a;
+  --color-partner-4: #857445;
+  --color-partner-5: #63538a;
+  --color-partner-6: #8a6244;
+  --color-partner-7: #3e7570;
+  --color-partner-8: #85486b;
+
+  /* радиусы — брутализм без фасок. Шкала сохранена как единственный переключатель:
+     вернуть скругления можно одной правкой здесь. */
+  --radius: 0px;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+
+  /* семейства. Запасные в стеке — на случай, если woff2 не доехал:
+     интерфейс должен остаться читаемым, а не уехать в засечки. */
+  --font-sans: "Manrope", "Manrope KK", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  /* `Manrope KK` и здесь: стрелок нет и в Roboto Mono, а без него они уедут в
+     системный шрифт. Ширина стрелки перестанет держать моно-сетку — но
+     предсказуемая стрелка лучше разной на разных машинах. */
+  --font-mono: "Roboto Mono", "Manrope KK", ui-monospace, "SF Mono", Menlo,
+    Consolas, monospace;
+
+  /* тени — на тёмном глубину даёт граница, тень только разделяет слои */
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.6);
+}
+
+/* Короткие имена для прямого `var(--token)` и для вставки из Dev Mode Figma. */
+:root {
+  --canvas: var(--color-canvas);
+  --surface: var(--color-surface);
+  --surface-soft: var(--color-surface-soft);
+  --surface-muted: var(--color-surface-muted);
+  --sidebar: var(--color-sidebar);
+  --header: var(--color-header);
+
+  --table-header: var(--color-table-header);
+  --row-zebra: var(--color-row-zebra);
+  --row-hover: var(--color-row-hover);
+  --row-selected: var(--color-row-selected);
+
+  --text: var(--color-text);
+  --text-muted: var(--color-text-muted);
+  --text-soft: var(--color-text-soft);
+  --text-inverse: var(--color-text-inverse);
+
+  --line: var(--color-line);
+  --line-soft: var(--color-line-soft);
+  --line-strong: var(--color-line-strong);
+
+  --primary: var(--color-primary);
+  --primary-hover: var(--color-primary-hover);
+  --primary-soft: var(--color-primary-soft);
+  --primary-border: var(--color-primary-border);
+  --focus-ring: var(--color-focus-ring);
+
+  --neutral-soft: var(--color-neutral-soft);
+  --neutral-border: var(--color-neutral-border);
+
+  --success: var(--color-success);
+  --success-soft: var(--color-success-soft);
+  --success-border: var(--color-success-border);
+  --warning: var(--color-warning);
+  --warning-soft: var(--color-warning-soft);
+  --warning-border: var(--color-warning-border);
+  --danger: var(--color-danger);
+  --danger-soft: var(--color-danger-soft);
+  --danger-border: var(--color-danger-border);
+  --offline: var(--color-offline);
+  --offline-soft: var(--color-offline-soft);
+  --offline-border: var(--color-offline-border);
+
+  --highlight: var(--color-highlight);
+  --tooltip-bg: var(--color-tooltip-bg);
+  --tooltip-text: var(--color-tooltip-text);
+
+  --chart-capacity: var(--color-chart-capacity);
+  --chart-demand: var(--color-chart-demand);
+  --chart-grid: var(--color-chart-grid);
+  --chart-axis: var(--color-chart-axis);
+  --chart-selected: var(--color-chart-selected);
+
+  /* Алиасы обязательны: Tailwind выбрасывает из сборки переменные `@theme`,
+     на которые никто не ссылается. Без этих восьми строк палитра партнёров
+     не доезжает в dist — проверено на T16.1. */
+  --partner-1: var(--color-partner-1);
+  --partner-2: var(--color-partner-2);
+  --partner-3: var(--color-partner-3);
+  --partner-4: var(--color-partner-4);
+  --partner-5: var(--color-partner-5);
+  --partner-6: var(--color-partner-6);
+  --partner-7: var(--color-partner-7);
+  --partner-8: var(--color-partner-8);
+
+  /* отступы: шкала контракта. Tailwind-утилиты живут на своей шкале (0.25rem),
+     эти — для прямого использования в CSS. */
+  --sp-xxs: 4px;
+  --sp-xs: 6px;
+  --sp-sm: 8px;
+  --sp-md: 12px;
+  --sp-lg: 16px;
+  --sp-xl: 20px;
+  --sp-xxl: 24px;
+  --sp-xxxl: 32px;
+
+  /* свечение — единственный декоративный эффект системы */
+  --glow-accent: 0 0 12px rgba(255, 61, 36, 0.55);
+  --glow-online: 0 0 8px rgba(53, 208, 127, 0.7);
+}
+
 html,
 body,
 #root {
@@ -7,24 +328,898 @@ body,
 }
 body {
   margin: 0;
-  background: #0b0d10;
-  color: #e7e7e7;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  /* субпиксельное сглаживание на тёмном фоне утолщает светлый текст: буквы
+     набирают вес и мелкая таблица начинает выглядеть грязной. Гасим. */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   Служебные классы (spec_16 T16.3). Контракт: DESIGN.md § Outline over fill,
+   § Inputs, § Segmented control, § Icon button, § Badges & chips, § Markers.
+
+   Всё живёт в `@layer components` — и это не стилистика. Два десятка вызовов
+   дописывают утилиты поверх классов: `input text-xs`, `input font-mono`,
+   `btn-ghost px-2`, `input w-14`. Слой `utilities` объявлен позже `components`,
+   поэтому утилита побеждает при равной специфичности. Вынести эти правила из
+   слоя — значит молча сломать все такие места.
+
+   Имена классов не менять: переименование — правка вью, а не перекраска
+   (§4 спеки). Отсюда `btn-sky`, который больше не голубой; см. комментарий ниже.
+   ───────────────────────────────────────────────────────────────────────────── */
+
 @layer components {
+  /* Общее тело кнопки = вариант `Size=Sm` из кита: 26px, паддинг 10, кегль 10.
+     `btn-lg` — `Size=Md`: 32px, паддинг 16, кегль 11. Обе высоты взяты из
+     компонента `Button` (18 вариантов, оси Style/Size/State), не придуманы.
+
+     Семейство — единственное расхождение с китом намеренно: там Roboto Mono
+     Bold, здесь Manrope. Решение постановщика (моно в системе означает
+     «значение литеральное и копируемое», подпись кнопки ни то ни другое).
+     Кит перерисовывается под это; регистр в ките и так sentence case.
+     Трекинг +10% из кита не переносим — он был подобран под моноширинный. */
+  .btn-sky,
+  .btn-ghost,
+  .btn-danger,
+  .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 0;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      border-color 0.12s,
+      background-color 0.12s,
+      color 0.12s;
+  }
+  .btn-sky:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible,
+  .btn-icon:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  /* Выключено — как в ките: смена токенов И прозрачность 0.6. Я сначала делал
+     или одно, или другое; кит делает оба, и это верно — залитая кнопка теряет
+     акцент (иначе тратит бюджет), а контурная гаснет, не выцветая в ничто. */
+  .btn-sky:disabled,
+  .btn-ghost:disabled,
+  .btn-danger:disabled,
+  .btn-icon:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    border-color: var(--line-soft);
+    color: var(--text-soft);
+  }
+  .btn-sky:disabled {
+    background: var(--neutral-soft);
+  }
+  .btn-ghost:disabled,
+  .btn-danger:disabled,
+  .btn-icon:disabled {
+    background: transparent;
+  }
+
+  /* Единственная залитая кнопка области — главное действие. Имя историческое:
+     класс называется `btn-sky`, потому что был голубым; переименование тронуло
+     бы 8 вью. Цвет теперь `--primary`. */
   .btn-sky {
-    @apply px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs transition disabled:opacity-40;
+    background: var(--primary);
+    color: var(--text-inverse);
+    font-weight: 600;
   }
-  .btn-ghost {
-    @apply px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white/80 text-xs transition disabled:opacity-40;
+  .btn-sky:hover:not(:disabled) {
+    background: var(--primary-hover);
   }
+  .btn-sky:active:not(:disabled) {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  /* Вторичное действие: контур без заливки. Самый частый класс в проекте
+     (29 вызовов) — то есть обычная кнопка, а не редкий вариант. */
+  .btn-ghost,
+  .btn-icon {
+    background: transparent;
+    border-color: var(--neutral-border);
+    color: var(--text-muted);
+  }
+  /* Наведение в ките заливает `surface-soft` — я эту заливку пропустил, без неё
+     контурная кнопка почти не отзывается. */
+  .btn-ghost:hover:not(:disabled),
+  .btn-icon:hover:not(:disabled) {
+    background: var(--surface-soft);
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
+  .btn-ghost:active:not(:disabled),
+  .btn-icon:active:not(:disabled) {
+    background: var(--surface-muted);
+  }
+
+  /* Разрушающее — тоже контуром: восемь залитых кнопок в столбце это стена. */
   .btn-danger {
-    @apply px-2.5 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-xs transition;
+    background: transparent;
+    border-color: var(--danger-border);
+    color: var(--danger);
   }
+  .btn-danger:hover:not(:disabled) {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+
+  /* `Size=Md` из кита — кнопка формы. Раньше я поставил здесь 36px, чтобы она
+     равнялась по полю ввода; кит говорит 32. Взято 32 по решению «кит — правда
+     про вид», но рассогласование с полем (36px) реально и записано в долги. */
+  .btn-lg {
+    height: 32px;
+    padding: 0 16px;
+    font-size: 11px;
+  }
+
+  /* Иконочная — 28px (`Size=Md` кита), под глиф 16px. Есть и Sm 22px, пока не
+     нужен. Подсказка обязательна (§ Tooltips). */
+  .btn-icon {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  /* Поле — утопленное, а не приподнятое: глубина идёт внутрь (§ Depth). */
   .input {
-    @apply bg-white/10 rounded px-2 py-1 text-sm outline-none focus:bg-white/15 w-full;
+    display: block;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--neutral-border);
+    border-radius: 0;
+    background: var(--surface-muted);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    outline: none;
+    transition:
+      border-color 0.12s,
+      background-color 0.12s;
   }
+  .input::placeholder {
+    color: var(--text-soft);
+  }
+  /* Фокус — линия плюс свечение, ошибка — заливка. Разными средствами
+     намеренно: `--focus-ring` и `--danger` оба красные, и боковым зрением
+     «рамка покраснела» читается одинаково.
+
+     Свечение здесь по киту (`DROP_SHADOW blur 12` у состояния Focus). Я сначала
+     его выбросил, сославшись на § Glow с его двумя разрешёнными местами, — но
+     фокус в один момент времени ровно один, так что «не больше двух сразу» не
+     нарушается. Правило в DESIGN.md дополнено третьим местом. */
+  .input:focus {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
+    border-color: transparent;
+    box-shadow: var(--glow-accent);
+  }
+  .input:disabled {
+    background: var(--neutral-soft);
+    border-color: var(--line-soft);
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  /* Ошибка: обводка `--danger`, не `--danger-border` — кит берёт полный тон,
+     иначе на заливке `--danger-soft` граница пропадает. */
+  .input-error,
+  .input-error:focus {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    outline-color: var(--danger);
+    box-shadow: none;
+  }
+
+  /* textarea того же класса — высота по содержимому, не 36px. */
+  textarea.input {
+    height: auto;
+    min-height: 36px;
+    padding: 8px 10px;
+    line-height: 1.5;
+  }
+
+  /* `<select>` в проекте везде носит класс `.input` (8 вызовов), поэтому
+     стилизуем его здесь и не трогаем ни одной вью. Родная стрелка съедается
+     `appearance: none`, своя — фоновой картинкой. */
+  select.input {
+    appearance: none;
+    padding-right: 26px;
+    background-image: linear-gradient(
+        45deg,
+        transparent 50%,
+        var(--text-muted) 50%
+      ),
+      linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+    background-position:
+      calc(100% - 14px) calc(50% + 1px),
+      calc(100% - 9px) calc(50% + 1px);
+    background-size:
+      5px 5px,
+      5px 5px;
+    background-repeat: no-repeat;
+  }
+  select.input option {
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  /* Подпись поля. В ките (`Field`) — Roboto Mono Bold 10, а не Manrope 12, как
+     значится в типошкале DESIGN.md; кит правее. Одна типографика с маркером,
+     различает их только тон: маркер `--text-soft`, подпись `--text-muted`. */
   .label {
-    @apply block text-[11px] uppercase tracking-wide text-white/40 mb-0.5;
+    display: block;
+    margin-bottom: 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  /* Пояснение под полем (`Field / Helper`). Проза — значит Manrope. */
+  .hint {
+    margin: 6px 0 0;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.45;
+    color: var(--text-soft);
+  }
+
+  /* Блок-панель. `panel-accent` — когда панель показывает источник истины
+     (часы hub); акцент по контуру, не заливкой. */
+  .panel {
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .panel-accent {
+    border-color: var(--primary);
+  }
+
+  /* Вводный абзац раздела: одна мысль о том, зачем экран. Ширину держим ~720px —
+     строка длиннее перестаёт читаться. */
+  .lede {
+    max-width: 720px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+
+  /* Выбираемая карточка списка (типы виджетов, и дальше — всё, где выбор из
+     нескольких сущностей). Выбранная утоплена и помечена рейлой слева: то же
+     правило, что у навпункта, — § Depth goes inward. */
+  .card-pick {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 13px 14px 13px 16px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 0.12s,
+      background-color 0.12s;
+  }
+  .card-pick:hover:not(.is-on) {
+    background: var(--row-hover);
+  }
+  .card-pick:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+  .card-pick.is-on {
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+  }
+  .card-pick.is-on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--primary);
+  }
+  .card-pick-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .card-pick-sub {
+    margin-top: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--text-soft);
+  }
+
+  /* Панель со своей шапкой: список партнёров, роликов, предпросмотр.
+     Шапка — та же полоса, что у заголовка таблицы, и той же типографикой, что
+     маркер: раздел объявляет себя одинаково, где бы он ни стоял. */
+  .panel-box {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 8px 10px 8px 14px;
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--table-header);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-soft);
+  }
+
+  /* Строка списка. Выбранная — утоплена и с рейлой, как везде в системе. */
+  .list-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 10px 9px 14px;
+    border-top: 1px solid var(--line-soft);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .list-row:first-child {
+    border-top: 0;
+  }
+  .list-row:hover:not(.is-on) {
+    background: var(--row-hover);
+  }
+  .list-row.is-on {
+    background: var(--primary-soft);
+  }
+  .list-row.is-on::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    background: var(--primary);
+  }
+  /* Ролики без партнёра — не ошибка, а разбор завалов: янтарь, не красный.
+     Красный тут значил бы поломку, а это просто наследство (spec_6 §4.5). */
+  .list-row.is-legacy {
+    background: var(--warning-soft);
+    color: var(--warning);
+  }
+  .list-row.is-legacy::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    background: var(--warning);
+  }
+
+  /* Превью-кадр ролика в строке: 48×32, утоплен, всегда одного размера —
+     иначе строки перестают выравниваться. */
+  .thumb {
+    flex: none;
+    width: 48px;
+    height: 32px;
+    border: 1px solid var(--line);
+    background: var(--surface-muted);
+    object-fit: cover;
+  }
+
+  /* Таблица-реестр. Структура рисуется линиями, а не карточками: вертикальная
+     линейка между колонками, горизонтальная под каждой строкой, крепкая рамка
+     вокруг блока и под шапкой (DESIGN.md § Grid rules). */
+  .table-box {
+    overflow-x: auto;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+  }
+  table.data {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  table.data thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: 34px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line-strong);
+    border-right: 1px solid var(--line-soft);
+    background: var(--table-header);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--text-soft);
+  }
+  table.data tbody td {
+    height: 54px;
+    padding: 0 14px;
+    border-top: 1px solid var(--line-soft);
+    border-right: 1px solid var(--line-soft);
+    font-size: 13px;
+    vertical-align: middle;
+  }
+  table.data thead th:last-child,
+  table.data tbody td:last-child {
+    border-right: 0;
+  }
+  /* Зебра — не украшение: на широкой строке глаз теряет строку без неё. */
+  table.data tbody tr:nth-child(odd) {
+    background: var(--row-zebra);
+  }
+  table.data tbody tr:nth-child(even) {
+    background: var(--surface);
+  }
+  table.data tbody tr:hover {
+    background: var(--row-hover);
+  }
+  /* Колонка № — узкая, моно, приглушённая: это адрес строки, а не данные. */
+  .col-num {
+    width: 48px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-soft);
+  }
+  /* Имя сущности и её машинный идентификатор — двумя строками в одной ячейке. */
+  .cell-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .cell-sub {
+    margin-top: 3px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-soft);
+  }
+
+  /* Статус: квадратный маркер 8px плюс слово. Не цветная плашка — цвет здесь
+     помогает, но не несёт смысл в одиночку (§ Badges). Квадрат, не точка:
+     § Square always. Полый квадрат = «не знаем», и это тоже словом. */
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+  .status::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    flex: none;
+    background: currentColor;
+  }
+  .status-online {
+    color: var(--success);
+  }
+  .status-online::before {
+    box-shadow: var(--glow-online);
+  }
+  /* Погасший экран — состояние, а не поломка: серый, не красный. Красный тут
+     тратил бы тревогу на каждую вторую строку реестра. */
+  .status-offline {
+    color: var(--offline);
+  }
+  /* Идёт работа — янтарь. Зелёный сказал бы «готово», красный тратил бы тревогу
+     на каждую строку идущей раздачи (DEBTS 4). */
+  .status-progress {
+    color: var(--warning);
+  }
+  .status-failed {
+    color: var(--danger);
+  }
+  .status-unknown {
+    color: var(--offline);
+  }
+  .status-unknown::before {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
+  /* Ячейка позиции в планировщике. Словарь из семи видов — spec_6 §9.3, кит
+     `Slot cell` (14 вариантов). Материальная логика, а не набор цветов:
+
+       контур без заливки  — машина предположила (авто);
+       сплошная заливка    — решение на весь период;
+       половинная заливка  — то же решение, но на часть дней (шкала интенсивности,
+                             спека просит «интенсивнее = больше дней»);
+       серая заглушка      — занято не нами. Не красная: чужая бронь — факт,
+                             а не поломка, и красный тратил бы тревогу на каждую
+                             вторую ячейку реестра;
+       danger + кольцо     — столкновение, единственное настоящее «чинить». */
+  .slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 1px solid transparent;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color 0.1s;
+  }
+  .slot-sm {
+    width: 20px;
+    height: 20px;
+    font-size: 9px;
+  }
+  .slot-free {
+    background: var(--surface-soft);
+    color: var(--text-soft);
+  }
+  .slot-free:hover {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+  .slot-busy {
+    background: var(--offline);
+    color: var(--text-inverse);
+    cursor: not-allowed;
+  }
+  .slot-busy-part {
+    background: color-mix(in srgb, var(--offline) 45%, transparent);
+    color: var(--text);
+  }
+  .slot-chosen {
+    background: var(--primary);
+    color: var(--text-inverse);
+  }
+  .slot-chosen-part {
+    background: color-mix(in srgb, var(--primary) 50%, transparent);
+    color: var(--text);
+  }
+  .slot-conflict {
+    background: var(--danger);
+    color: var(--text-inverse);
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+  .slot-auto {
+    background: transparent;
+    border-color: var(--primary-border);
+    color: var(--primary);
+  }
+  .slot:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Сообщение об ошибке блоком. Заливка + граница + слово — § Red: danger всегда
+     залит и всегда со словом, никогда голой красной точкой. */
+  .alert {
+    padding: 10px 12px;
+    border: 1px solid var(--danger-border);
+    background: var(--danger-soft);
+    font-size: 13px;
+    color: var(--danger);
+  }
+
+  /* Крупная цифра — § Heavy numerals. 34px, не 22 из типошкалы: панель часов
+     в ките набрана 34, и это снимает разнобой в пользу конкретного раздела. */
+  .metric {
+    font-size: 34px;
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+
+  /* Сегментированный переключатель: один блок, а не соседние кнопки. */
+  .segmented {
+    display: inline-flex;
+    height: 32px;
+    border: 1px solid var(--neutral-border);
+  }
+  .segmented > button {
+    padding: 0 12px;
+    border: 0;
+    border-left: 1px solid var(--line);
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .segmented > button:first-child {
+    border-left: 0;
+  }
+  .segmented > button:hover:not(.is-on) {
+    background: var(--row-hover);
+  }
+  /* Выбранный сегмент утоплен и подчёркнут рельсой — выбор человека. */
+  .segmented > button.is-on {
+    background: var(--surface-muted);
+    color: var(--text);
+    box-shadow: inset 0 -2px 0 var(--primary);
+  }
+
+  /* Метаданные: контур, моно, без заливки. Не кнопка и не фильтр. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 7px;
+    border: 1px solid var(--neutral-border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  /* ── Шелл (T16.4). Числа сняты с кита: страница `Sidebar`, вариант B,
+     компонент `Nav item` (272×46, паддинг 20/16, зазор 14). ────────────────── */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 272px;
+    width: 272px;
+    min-height: 100vh;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line-strong);
+  }
+  /* 56px — ровно как шапка рабочей области справа, чтобы шов под ними шёл одной
+     непрерывной линией через всё окно. */
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    height: 56px;
+    padding: 0 20px;
+  }
+  .sidebar-word {
+    font-family: var(--font-sans);
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+  .sidebar-word b {
+    color: var(--primary);
+    font-weight: 800;
+  }
+  /* Шов: 96px акцента, дальше линия (DESIGN.md § The seam). Один класс на обе
+     колонки — в ките он есть и под брендом сайдбара, и под шапкой рабочей
+     области, с одинаковой пропорцией. Вместе они читаются как одна линия. */
+  .seam {
+    flex: none;
+    height: 3px;
+    background: linear-gradient(
+      to right,
+      var(--primary) 0 96px,
+      var(--line-strong) 96px
+    );
+  }
+
+  /* Шапка рабочей области: название раздела и часы хаба. Одинакова на всех шести
+     страницах кита, поэтому живёт в шелле, а не во вью. */
+  .page-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 56px;
+    padding: 0 32px;
+    background: var(--header);
+  }
+  .page-title {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+  .page-clock {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .sidebar-marker {
+    margin: 18px 20px 2px;
+  }
+  .sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 0 16px;
+  }
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 46px;
+    padding: 0 16px 0 20px;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  /* Рейла отдельным слоем, а не border-left: свечение в ките принадлежит именно
+     ей (3×46), а не всему блоку. На блоке оно даёт зарево во всю строку и тратит
+     втрое больше акцента, чем нарисовано. */
+  .nav-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: transparent;
+  }
+  .nav-item:hover:not(.is-on) {
+    background: var(--surface-soft);
+  }
+  .nav-item:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+  /* Активный — утоплен, а не приподнят: заливка + рейла слева. Свечение здесь
+     законно (§ Glow, место первое из трёх). */
+  .nav-item.is-on {
+    background: var(--primary-soft);
+  }
+  .nav-item.is-on::before {
+    background: var(--primary);
+    box-shadow: var(--glow-accent);
+  }
+  .nav-index {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-soft);
+  }
+  .nav-item.is-on .nav-index {
+    font-weight: 700;
+    color: var(--primary);
+  }
+  .nav-label {
+    flex: 1;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .nav-item.is-on .nav-label {
+    font-weight: 700;
+    color: var(--text);
+  }
+  /* Счётчик — тот же чип, что и везде: одна форма на систему. */
+  .nav-count {
+    min-width: 26px;
+    padding: 0 6px;
+    border: 1px solid var(--neutral-border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .sidebar-foot {
+    margin-top: auto;
+    padding-bottom: 20px;
+    border-top: 1px solid var(--line);
+  }
+  .park-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    padding: 0 20px;
+  }
+  .park-dot {
+    width: 8px;
+    height: 8px;
+    background: var(--offline);
+  }
+  .park-dot.is-live {
+    background: var(--success);
+    box-shadow: var(--glow-online);
+  }
+  .park-num {
+    font-family: var(--font-sans);
+    font-size: 22px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .park-word {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-soft);
+  }
+  .park-note {
+    margin: 8px 0 0;
+    padding: 0 20px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-soft);
+  }
+
+  /* Маркер секции: подпись, линейка до конца ширины, действие справа.
+     Красным не бывает — покраснев, он перестаёт быть структурой. */
+  .marker {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-soft);
+  }
+  .marker::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+  /* Порядковый номер закрывает линейку справа. Это навигация, а не украшение:
+     нумерация сквозная по экрану и начинается с 01 (DESIGN.md § Markers). */
+  .marker-ord {
+    flex: none;
+    order: 2;
+  }
+  .marker:has(.marker-ord)::after {
+    order: 1;
+  }
+  /* Действие блока — в правом конце строки маркера, после номера, никогда
+     отдельной строкой (DESIGN.md § Markers). Порядок задаётся здесь, потому что
+     в разметке кнопка стоит там, где удобно читать код. */
+  .marker-action {
+    order: 3;
+    flex: none;
+    margin-left: 2px;
   }
 }
