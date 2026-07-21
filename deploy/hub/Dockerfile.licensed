@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# ledcast licensed — лицензионный сервис и суперадминка владельца (spec_17).
+#
+# Наружу порт НЕ публикуется: снаружи сервис достижим только через Caddy на
+# отдельном поддомене (§9.3), а хаб ходит на него по LICENSED_URL=http://licensed:9091.
+#
+# Чистый Go-бинарь: SQLite здесь pure-Go (modernc), шаблоны и статика вшиты
+# через go:embed, поэтому во втором стейдже не нужно ни node, ни ffmpeg.
+#
+# Сборка из КОРНЯ репозитория (через deploy/hub/docker-compose.yml):
+#   docker build -f deploy/hub/Dockerfile.licensed -t ledcast-licensed:latest .
+
+# ---- stage 1: Go-бинарь ----
+FROM golang:1.26-bookworm AS backend
+WORKDIR /src/licensed
+COPY hub/licensed/go.mod hub/licensed/go.sum ./
+RUN go mod download
+COPY hub/licensed/ ./
+ARG VERSION=docker
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/ledcast-licensed ./cmd/ledcast-licensed
+
+# ---- stage 2: runtime ----
+FROM debian:bookworm-slim
+# ca-certificates и tzdata — время в журнале; curl — HEALTHCHECK.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=backend /out/ledcast-licensed /usr/local/bin/ledcast-licensed
+RUN mkdir -p /data
+
+# В томе лежат licensed.db и lease-key.ed25519. Ключ подписи аренд — самое
+# ценное во всём стеке: его потеря означает, что НИ ОДИН экран в мире больше не
+# получит аренду (spec_17 §10). Бэкап тома обязателен, см. backup.sh.
+VOLUME ["/data"]
+EXPOSE 9091
+ENV TZ=Asia/Almaty
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:9091/v1/health >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/ledcast-licensed"]
+CMD ["--addr", ":9091", "--db", "/data/licensed.db", "--lease-key", "/data/lease-key.ed25519"]

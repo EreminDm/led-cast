@@ -40,12 +40,16 @@ services:
       - LEDCAST_NATS_CREDS=/data/nats/hub.creds
       # Внутренняя связь hub → weather-сервис (spec_14 §6/§7); наружу не торчит.
       - WEATHER_URL=http://weather:8090
+      # Внутренняя связь hub → лицензионный сервис (spec_17 §11.2). UI суперадминки
+      # хаб НЕ проксирует: через него туда пути нет (§9.3).
+      - LICENSED_URL=http://licensed:9091
     volumes:
       - hub-data:/data
       - ./nats/hub.creds:/data/nats/hub.creds:ro
     depends_on:
       - nats
       - weather
+      - licensed
     stop_grace_period: 15s
 
   # ── weather (spec_14 §6): единственная точка, знающая про внешний погодный API
@@ -66,6 +70,24 @@ services:
       - weather-data:/data
     stop_grace_period: 10s
 
+  # ── licensed (spec_17): лицензии + суперадминка владельца. Портов наружу НЕТ —
+  #    снаружи только через Caddy на отдельном поддомене (§9.3), хаб ходит
+  #    внутренней сетью по LICENSED_URL.
+  licensed:
+    build:
+      context: ../.. # корень репо (нужен hub/licensed)
+      dockerfile: deploy/hub/Dockerfile.licensed
+    image: ledcast-licensed:latest
+    container_name: ledcast-licensed
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=${TZ:-Asia/Almaty}
+    volumes:
+      - licensed-data:/data
+    stop_grace_period: 10s
+
   # ── Caddy: реверс-прокси. Сейчас HTTP :80; TLS — фаза 2 (см. Caddyfile).
   caddy:
     image: caddy:2-alpine
@@ -82,9 +104,14 @@ services:
       - caddy-config:/config
     depends_on:
       - hub
+      - licensed
 
 volumes:
   hub-data:
   weather-data:
+  # ВНИМАНИЕ: здесь лежит lease-key.ed25519 — ключ подписи аренд (spec_17 §10).
+  # Его потеря необратима: ни один экран больше не получит аренду. Бэкап тома
+  # обязателен (backup.sh).
+  licensed-data:
   caddy-data:
   caddy-config:

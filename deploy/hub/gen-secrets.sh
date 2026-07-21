@@ -11,8 +11,10 @@ else
   echo "== создаю .env со случайными токенами"
   HUB_TOKEN="$(openssl rand -hex 32)"
   MEDIA_TOKEN="$(openssl rand -hex 32)"
+  LICENSED_TOKEN="$(openssl rand -hex 32)"
   sed -e "s|__HUB_TOKEN__|${HUB_TOKEN}|" \
       -e "s|__MEDIA_TOKEN__|${MEDIA_TOKEN}|" \
+      -e "s|__LICENSED_TOKEN__|${LICENSED_TOKEN}|" \
       .env.example > .env
   chmod 600 .env
   echo "   → .env готов (HUB_TOKEN/MEDIA_TOKEN заполнены). Проверь домен/TZ."
@@ -28,3 +30,11 @@ fi
 
 echo
 echo "Секреты готовы. Дальше: проверь .env → make up"
+echo
+echo "Отдельно по spec_17 (лицензирование):"
+echo "  1. Впиши LICENSED_DOMAIN в .env и заведи для него A-запись на этот сервер."
+echo "  2. После первого 'make up' настрой вход владельца:"
+echo "       docker compose exec licensed ledcast-licensed init -db /data/licensed.db"
+echo "     Секрет TOTP и коды восстановления показываются ОДИН раз — сохрани сразу."
+echo "  3. Проверь восстановление ДО того, как закроешь себе вход (spec_17 §9.4):"
+echo "       docker compose exec licensed ledcast-licensed break-glass -db /data/licensed.db"
