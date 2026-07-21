@@ -1,4 +1,5 @@
 import "./styles.css";
+import { applyLicenseState, type LicenseState } from "./license";
 import { Compositor } from "./compositor";
 import { AssetCatalog } from "./assets";
 import { Analytics } from "./analytics";
@@ -76,6 +77,9 @@ ws = new WsClient({
     },
     hideLayer(payload: any) {
       if (payload?.layerId) compositor.hideLayer(payload.layerId, payload.transition);
+    },
+    license(payload: any) {
+      applyLicenseState((payload ?? {}) as LicenseState);
     },
     patchLayer(payload: any) {
       if (!payload?.layerId) return;

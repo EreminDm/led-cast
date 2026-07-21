@@ -11,6 +11,10 @@ export interface CommandHandlers {
   showLayer?(payload: unknown): void;
   hideLayer?(payload: unknown): void;
   patchLayer?(payload: unknown): void;
+  // Состояние лицензии (spec_17 §8.2) — не команда композиции, но приходит
+  // тем же каналом: зоны это отдельные iframe со своим контекстом, и достучаться
+  // до них из модуля main-фрейма нельзя.
+  license?(payload: unknown): void;
 }
 
 export interface WsClientOptions {
@@ -113,6 +117,12 @@ export class WsClient {
         break;
       case "patchLayer":
         h.patchLayer?.(p);
+        break;
+      // Состояние лицензии (spec_17 §8.2). Приходит по тому же каналу, что и
+      // команды композиции: зоны — отдельные iframe со своим контекстом, и
+      // достучаться до них из модуля main-фрейма нельзя.
+      case "license":
+        h.license?.(p);
         break;
       default:
         console.warn("[ledcast] ws unknown command", env.type);
