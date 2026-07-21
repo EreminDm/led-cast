@@ -39,7 +39,27 @@ export interface Player {
   lastSeenAt?: string;
   // Пусто у нового плеера — поле выставляет бэкенд; "" в JSON ломает time.Time.
   createdAt?: string;
+  // Лицензия экрана (spec_17). licenseKey задаёт оператор — он уезжает в
+  // /provision и дальше в LEDCAST_LICENSE_KEY на самом экране.
+  licenseKey?: string;
+  // Ниже — НАБЛЮДЕНИЕ, а не настройка: кэш вердикта лицензионного сервиса,
+  // который хаб получает, ретранслируя хартбиты плеера. Форма их не отправляет.
+  licenseState?: LicenseState;
+  licenseCheckedAt?: string;
+  licenseExpiresAt?: string;
 }
+
+// Состояние лицензии (spec_17 §11.2). Пусто = не проверялась: так выглядит
+// экран до первого хартбита и весь парк, поднятый до лицензирования.
+export type LicenseState =
+  | ""
+  | "ok"
+  | "conflict"
+  | "revoked"
+  | "suspended"
+  | "expired"
+  | "unknown_key"
+  | "bound_mismatch";
 
 // Конфиг-бандл pull-плеера (spec_7.9 §4.1): GET /players/{id}/provision +
 // POST /players/{id}/rotate-token. Содержит секреты (pullToken, natsCreds).

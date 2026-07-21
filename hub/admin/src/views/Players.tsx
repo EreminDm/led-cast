@@ -73,46 +73,52 @@ export function Players({ players, refresh }: { players: Player[]; refresh: () =
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_20rem] gap-6">
       <section>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-white/70">Реестр экранов ({players.length})</h2>
-          <button className="btn-sky" onClick={() => setEditing({ ...BLANK })}>
+        <div className="marker">
+          Реестр экранов<span className="marker-ord">01</span>
+          <button className="btn-sky btn-lg marker-action" onClick={() => setEditing({ ...BLANK })}>
             + Экран
           </button>
         </div>
-        {err && <div className="mb-3 text-xs text-rose-400 break-all">{err}</div>}
-        <div className="overflow-x-auto rounded border border-white/10">
-          <table className="w-full text-sm">
-            <thead className="bg-white/5 text-white/50 text-xs">
+        {err && <div className="alert mb-4">{err}</div>}
+        <div className="table-box">
+          <table className="data">
+            <thead>
               <tr>
-                <th className="text-left px-3 py-2">Экран</th>
-                <th className="text-left px-3 py-2">Адрес</th>
-                <th className="text-center px-3 py-2">Слоты</th>
-                <th className="text-left px-3 py-2">Статус</th>
-                <th className="px-3 py-2"></th>
+                <th className="col-num">№</th>
+                <th>Экран</th>
+                <th>Адрес</th>
+                <th>Слоты</th>
+                <th>Статус</th>
+                <th>Лицензия</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
-              {players.map((p) => (
-                <tr key={p.id} className="border-t border-white/5">
-                  <td className="px-3 py-2">
-                    <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-white/40">
+              {players.map((p, i) => (
+                <tr key={p.id}>
+                  <td className="col-num">{String(i + 1).padStart(2, "0")}</td>
+                  <td>
+                    <div className="cell-name">{p.name}</div>
+                    <div className="cell-sub">
                       {p.id}
                       {p.city ? ` · ${p.city}` : ""}
                     </div>
                   </td>
-                  <td className="px-3 py-2 text-xs text-white/60 font-mono break-all">
+                  <td className="whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
                     <ModeBadge mode={p.mode} />
                     <span className="ml-2">{(p.mode ?? "push") === "pull" ? p.baseUrl || "— (за NAT)" : p.baseUrl || "—"}</span>
                   </td>
-                  <td className="px-3 py-2 text-center tabular-nums">{p.adSlots}</td>
-                  <td className="px-3 py-2">
+                  <td className="font-mono tabular-nums">{p.adSlots}</td>
+                  <td>
                     <StatusBadge status={p.status} />
                     {p.lastSeenAt && (
-                      <div className="text-[11px] text-white/30">{new Date(p.lastSeenAt).toLocaleString()}</div>
+                      <div className="cell-sub text-[10px]">{new Date(p.lastSeenAt).toLocaleString()}</div>
                     )}
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap text-right">
+                  <td>
+                    <LicenseBadge player={p} />
+                  </td>
+                  <td className="whitespace-nowrap text-right">
                     {(p.mode ?? "push") === "pull" ? (
                       <button className="btn-ghost mr-1" onClick={() => setConfig(p)} title="Конфиг для плеера (spec_7.9)">
                         Конфиг
@@ -129,14 +135,14 @@ export function Players({ players, refresh }: { players: Player[]; refresh: () =
                       className="btn-danger"
                       onClick={() => confirm(`Удалить экран ${p.id}?`) && run(() => api.deletePlayer(p.id))}
                     >
-                      ✕
+                      ×
                     </button>
                   </td>
                 </tr>
               ))}
               {players.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-white/30">
+                  <td colSpan={6} className="px-4 py-8 text-center text-[13px] text-[var(--text-soft)]">
                     Пока нет экранов — добавьте первый.
                   </td>
                 </tr>
@@ -212,18 +218,18 @@ function ProvisionModal({ player, onClose }: { player: Player; onClose: () => vo
     : "";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-lg border border-white/10 bg-neutral-900 p-5" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.6)] p-4" onClick={onClose}>
+      <div className="w-full max-w-lg rounded-lg border border-[var(--line)] bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold">
-            Конфиг pull-экрана <span className="font-mono text-violet-300">{player.id}</span>
+            Конфиг pull-экрана <span className="font-mono text-[var(--text-muted)]">{player.id}</span>
           </h3>
           <button className="btn-ghost" onClick={onClose}>
-            ✕
+            ×
           </button>
         </div>
-        {err && <div className="mb-3 text-xs text-rose-400 break-all">{err}</div>}
-        {!b && !err && <div className="text-xs text-white/40">Загрузка…</div>}
+        {err && <div className="mb-3 text-xs text-[var(--danger)] break-all">{err}</div>}
+        {!b && !err && <div className="text-xs text-[var(--text-soft)]">Загрузка…</div>}
         {b && (
           <div className="space-y-2 text-sm">
             <Row label="Hub URL" value={b.hubUrl || "— (укажите publicBaseUrl в «Время/настройки»)"} />
@@ -248,7 +254,7 @@ function ProvisionModal({ player, onClose }: { player: Player; onClose: () => vo
                   ⬇ Скачать {player.id}.creds
                 </button>
               ) : (
-                <p className="text-[11px] text-white/40">
+                <p className="text-[11px] text-[var(--text-soft)]">
                   hub не хранит creds для этого плеера — провижиньте их отдельно (nsc), subject-scoped subscribe-only (spec_7.9 §4).
                 </p>
               )}
@@ -275,7 +281,7 @@ function ProvisionModal({ player, onClose }: { player: Player; onClose: () => vo
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="flex justify-between gap-3">
-      <span className="text-white/40 text-xs">{label}</span>
+      <span className="text-[var(--text-soft)] text-xs">{label}</span>
       <span className={`text-right break-all ${mono ? "font-mono" : ""}`}>{value}</span>
     </div>
   );
@@ -284,24 +290,59 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
 function ModeBadge({ mode }: { mode?: "push" | "pull" }) {
   const isPull = (mode ?? "push") === "pull";
   return (
-    <span
-      className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-        isPull ? "bg-violet-500/20 text-violet-300" : "bg-sky-500/20 text-sky-300"
-      }`}
-    >
-      {isPull ? "pull" : "push"}
-    </span>
+    <span className="chip">{isPull ? "pull" : "push"}</span>
+  );
+}
+
+// LicenseBadge — состояние лицензии экрана (spec_17 §8.3).
+//
+// Отдельной колонкой, а не подмешано в статус: online/offline говорит о связи,
+// лицензия — о праве получать обновления. Экран может быть онлайн и при этом
+// заморожен; слить их в одно поле значило бы потерять это различие.
+function LicenseBadge({ player }: { player: Player }) {
+  // Ключа нет — лицензирование для этого экрана просто не включено. Это не
+  // проблема и не предупреждение: так работает весь парк, поднятый до spec_17.
+  if (!player.licenseKey) {
+    return <span className="cell-sub">—</span>;
+  }
+  const state = player.licenseState ?? "";
+  if (state === "") {
+    // Ключ вписан, но экран ещё ни разу не отчитался.
+    return <span className="status status-unknown">не проверялась</span>;
+  }
+
+  // Слово рядом всегда: цвет не единственный носитель смысла (DESIGN.md § Red).
+  const label: Record<string, string> = {
+    ok: "действует",
+    conflict: "конфликт",
+    revoked: "отозвана",
+    suspended: "приостановлена",
+    expired: "истекла",
+    unknown_key: "ключ не найден",
+    bound_mismatch: "чужой экран",
+  };
+  // Красный — только настоящее столкновение. Отзыв и приостановка это решение
+  // владельца, а не поломка, поэтому они серые.
+  const cls: Record<string, string> = {
+    ok: "status-online",
+    conflict: "status-failed",
+    revoked: "status-offline",
+    suspended: "status-offline",
+    expired: "status-offline",
+    unknown_key: "status-failed",
+    bound_mismatch: "status-failed",
+  };
+  return (
+    <span className={`status ${cls[state] ?? "status-unknown"}`}>{label[state] ?? state}</span>
   );
 }
 
 export function StatusBadge({ status }: { status: PlayerStatus }) {
-  const map: Record<PlayerStatus, string> = {
-    online: "bg-emerald-500/20 text-emerald-300",
-    offline: "bg-rose-500/20 text-rose-300",
-    unknown: "bg-white/10 text-white/40",
-  };
-  const label: Record<PlayerStatus, string> = { online: "online", offline: "offline", unknown: "—" };
-  return <span className={`px-2 py-0.5 rounded text-[11px] ${map[status]}`}>{label[status]}</span>;
+  // Слово, а не только цвет: `unknown` раньше печатался прочерком, а прочерк —
+  // знак препинания, по нему не отличить «не знаем» от «неприменимо»
+  // (DESIGN.md § Red, DEBTS 4).
+  const label: Record<PlayerStatus, string> = { online: "online", offline: "offline", unknown: "неизвестен" };
+  return <span className={`status status-${status}`}>{label[status]}</span>;
 }
 
 // SUBJECT_SAFE — id, годный как уровень NATS-subject ledcast.pl.<id> (spec_7.3 §3);
@@ -360,13 +401,13 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
   }, [p.baseUrl, p.apiToken]);
 
   return (
-    <aside className="rounded border border-white/10 p-4 h-fit lg:sticky lg:top-6">
+    <aside className="rounded border border-[var(--line)] p-4 h-fit lg:sticky lg:top-6">
       <h3 className="text-sm font-semibold mb-3">{isNew ? "Новый экран" : `Экран ${p.id}`}</h3>
       <div className="space-y-2">
         <Field label="id (= player.json.id)">
           <div className="flex gap-2">
             <input
-              className="input font-mono flex-1"
+              className={`input font-mono flex-1 ${isNew && isPull && !idValid ? "input-error" : ""}`}
               value={p.id}
               disabled={!isNew}
               placeholder="p5"
@@ -379,7 +420,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
             )}
           </div>
           {isNew && isPull && !idValid && (
-            <p className="text-[11px] text-amber-400/80 mt-1">
+            <p className="text-[11px] text-[var(--danger)] mt-1">
               id для pull: только A–Z, 0–9 и «-» (subject NATS)
             </p>
           )}
@@ -393,6 +434,18 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
         <Field label="Таймзона (виджеты)">
           <input className="input" value={p.timezone ?? ""} placeholder="пусто = TZ парка (напр. Asia/Almaty)" onChange={(e) => set({ timezone: e.target.value })} />
         </Field>
+        <Field label="Лицензия (spec_17)">
+          <input
+            className="input font-mono"
+            value={p.licenseKey ?? ""}
+            placeholder="LC-XXXXX-XXXXX-XXXXX — пусто = лицензирование выключено"
+            onChange={(e) => set({ licenseKey: e.target.value.trim().toUpperCase() })}
+          />
+          <p className="hint mt-1">
+            Ключ уезжает в конфиг плеера через «Конфиг». Не секрет — его можно
+            диктовать по телефону.
+          </p>
+        </Field>
         <Field label="Режим раздачи">
           <div className="flex gap-2">
             {(["push", "pull"] as const).map((m) => (
@@ -402,17 +455,15 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
                 onClick={() => set({ mode: m })}
                 className={`flex-1 rounded border px-2 py-1.5 text-xs ${
                   (p.mode ?? "push") === m
-                    ? m === "pull"
-                      ? "border-violet-400/60 bg-violet-500/20 text-violet-200"
-                      : "border-sky-400/60 bg-sky-500/20 text-sky-200"
-                    : "border-white/10 text-white/50 hover:border-white/20"
+                    ? "border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--text)]"
+                    : "border-[var(--line)] text-[var(--text-muted)] hover:border-[var(--line-strong)]"
                 }`}
               >
                 {m === "push" ? "push (hub → экран)" : "pull (экран за NAT)"}
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-white/30 mt-1">
+          <p className="text-[11px] text-[var(--text-soft)] mt-1">
             {(p.mode ?? "push") === "pull"
               ? "Экран сам забирает план и медиа с hub."
               : "Hub сам раскатывает плейлист на экран по Base URL."}
@@ -445,7 +496,7 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
             ) : (
               <input className="input font-mono" value={p.adZoneId} placeholder="auto" onChange={(e) => set({ adZoneId: e.target.value.trim() })} />
             )}
-            {zonesErr && <p className="text-[11px] text-amber-400/80 mt-1">{zonesErr}</p>}
+            {zonesErr && <p className="text-[11px] text-[var(--warning)] mt-1">{zonesErr}</p>}
           </Field>
           <Field label="Слотов">
             <input className="input tabular-nums" type="number" min={1} max={100} value={p.adSlots} onChange={(e) => set({ adSlots: Number(e.target.value) || 12 })} />
@@ -454,10 +505,10 @@ function PlayerForm({ player, onSave, onCancel }: { player: Player; onSave: (p: 
         <ScreenFields p={p} set={set} />
       </div>
       <div className="flex gap-2 mt-4">
-        <button className="btn-sky" disabled={!p.id || !p.name || (isPull && !idValid)} onClick={() => onSave(p)}>
+        <button className="btn-sky btn-lg" disabled={!p.id || !p.name || (isPull && !idValid)} onClick={() => onSave(p)}>
           Сохранить
         </button>
-        <button className="btn-ghost" onClick={onCancel}>
+        <button className="btn-ghost btn-lg" onClick={onCancel}>
           Отмена
         </button>
       </div>
@@ -505,7 +556,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
   };
 
   return (
-    <div className="rounded border border-white/10 p-2 space-y-2">
+    <div className="rounded border border-[var(--line)] p-2 space-y-2">
       <Field label="Разрешение экрана">
         <select
           className="input font-mono"
@@ -547,8 +598,8 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
               onClick={() => toggle(key)}
               className={`flex-1 rounded border px-2 py-1.5 text-xs ${
                 enabled.includes(key)
-                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
-                  : "border-white/10 text-white/40 hover:border-white/20"
+                  ? "border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--text)]"
+                  : "border-[var(--line)] text-[var(--text-soft)] hover:border-[var(--line-strong)]"
               }`}
             >
               {label}
@@ -558,7 +609,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
       </Field>
 
       {!hasScreen && (
-        <p className="text-[11px] text-white/30">
+        <p className="text-[11px] text-[var(--text-soft)]">
           Задай разрешение — появится модель экрана. Иначе плеер оставит свою композицию.
         </p>
       )}
@@ -573,7 +624,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
                   type="button"
                   onClick={() => set({ orientation: o })}
                   className={`flex-1 rounded border px-2 py-1.5 text-xs ${
-                    orient === o ? "border-sky-400/60 bg-sky-500/20 text-sky-200" : "border-white/10 text-white/50 hover:border-white/20"
+                    orient === o ? "border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--text)]" : "border-[var(--line)] text-[var(--text-muted)] hover:border-[var(--line-strong)]"
                   }`}
                 >
                   {o === "vertical" ? "Вертикально ↓" : "Горизонтально →"}
@@ -584,7 +635,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
 
           <div className="py-1">
             <ScreenPreview w={w} h={h} orientation={orient} blocks={blocks} onChange={(b) => set({ blocks: b })} />
-            <p className="mt-1 text-center text-[10px] text-white/30">
+            <p className="mt-1 text-center text-[10px] text-[var(--text-soft)]">
               модель 1:10 — тяни границы блоков
             </p>
           </div>
@@ -592,7 +643,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
           <div className="space-y-1">
             {blocks.map((b) => (
               <div key={b.kind} className="flex items-center gap-2 text-xs">
-                <span className="w-24 text-white/60">{BLOCK_LABEL[b.kind]}</span>
+                <span className="w-24 text-[var(--text-muted)]">{BLOCK_LABEL[b.kind]}</span>
                 <input
                   className="input tabular-nums w-20"
                   type="number"
@@ -601,7 +652,7 @@ function ScreenFields({ p, set }: { p: Player; set: (patch: Partial<Player>) => 
                   value={b.pct}
                   onChange={(e) => setPct(b.kind, Number(e.target.value))}
                 />
-                <span className="text-white/40">%</span>
+                <span className="text-[var(--text-soft)]">%</span>
               </div>
             ))}
           </div>
