@@ -1,0 +1,79 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">Выпущенные ключи</h1>
+  <div class="btn-row">
+    <a class="btn btn-primary" href="/mint">Выпустить ключ</a>
+  </div>
+</div>
+
+{{if .Data.Conflicts}}
+{{/* Конфликт — единственное, что требует решения сегодня, поэтому он стоит
+     выше таблицы, а не прячется цветом в строке. */}}
+<div class="alert alert-danger">
+  <div class="alert-title">
+    Конфликт: {{.Data.Conflicts}}
+  </div>
+  По этим лицензиям в сети видны два экрана. Обновления не приходят ни одному
+  из них, пока не останется один.
+</div>
+{{end}}
+
+{{if not .Data.Rows}}
+<div class="panel">
+  <div class="empty">
+    <p>Ключей пока нет.</p>
+    <p class="hint mt-sm">
+      Сначала заведите клиента, потом выпустите на него ключ.
+    </p>
+  </div>
+</div>
+{{else}}
+<div class="table-box">
+  <table class="data">
+    <thead>
+      <tr>
+        <th class="col-num">№</th>
+        <th>Ключ</th>
+        <th>Клиент</th>
+        <th>Экран</th>
+        <th>Состояние</th>
+        <th>Привязка</th>
+        <th>Срок</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range $i, $r := .Data.Rows}}
+      <tr>
+        <td class="col-num">{{inc $i}}</td>
+        <td class="mono nowrap">{{$r.Key}}</td>
+        <td>{{dash $r.ClientName}}</td>
+        <td>
+          <div class="cell-name">{{$r.Label}}</div>
+          {{if $r.Note}}<div class="cell-sub">{{$r.Note}}</div>{{end}}
+        </td>
+        <td>
+          {{if $r.Conflict}}
+          <span class="status status-conflict">конфликт</span>
+          {{else if eq $r.Status "revoked"}}
+          <span class="status status-off">отозвана</span>
+          {{else if eq $r.Status "suspended"}}
+          <span class="status status-suspect">приостановлена</span>
+          {{else if eq $r.State "suspect"}}
+          <span class="status status-suspect">подозрение</span>
+          {{else}}
+          <span class="status status-ok">работает</span>
+          {{end}}
+        </td>
+        <td class="mono">{{if $r.BoundPlayer}}{{$r.BoundPlayer}}{{else}}<span class="soft">не активирован</span>{{end}}</td>
+        <td class="nowrap">{{expiry $r.ExpiresAt}}</td>
+        <td class="right nowrap">
+          <a class="btn" href="/license/{{$r.Key}}">Открыть</a>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+{{end}}

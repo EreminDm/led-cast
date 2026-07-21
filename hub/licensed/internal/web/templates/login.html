@@ -1,0 +1,75 @@
+{{define "content"}}
+<p class="auth-mark">ledcast</p>
+<h1 class="auth-title">Вход</h1>
+
+{{/* Причина отказа всегда одна и та же. Сказать «неверный код» значит
+     подтвердить, что пароль подошёл, — это половина работы за атакующего. */}}
+{{if .Error}}
+<div class="alert alert-danger">{{.Error}}</div>
+{{end}}
+
+<form method="post" action="/login" class="stack">
+  <div class="field">
+    <label for="password">Пароль</label>
+    <input
+      class="input"
+      id="password"
+      name="password"
+      type="password"
+      autocomplete="current-password"
+      required
+      autofocus
+    />
+  </div>
+  <div class="field">
+    <label for="totp">Код из аутентификатора</label>
+    <input
+      class="input mono"
+      id="totp"
+      name="totp"
+      type="text"
+      inputmode="numeric"
+      pattern="[0-9]*"
+      maxlength="6"
+      autocomplete="one-time-code"
+      required
+    />
+  </div>
+  <button class="btn btn-primary btn-lg" type="submit">Войти</button>
+</form>
+
+<details class="disclosure">
+  <summary>Телефон потерян</summary>
+  <p class="hint disclosure-body mb-md">
+    Введите пароль и один из кодов восстановления. Код сработает один раз, после
+    чего второй фактор и весь комплект кодов будут выпущены заново.
+  </p>
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="mode" value="recovery" />
+    <div class="field">
+      <label for="rpassword">Пароль</label>
+      <input
+        class="input"
+        id="rpassword"
+        name="password"
+        type="password"
+        autocomplete="current-password"
+        required
+      />
+    </div>
+    <div class="field">
+      <label for="code">Код восстановления</label>
+      <input
+        class="input mono"
+        id="code"
+        name="code"
+        type="text"
+        placeholder="XXXXX-XXXXX"
+        maxlength="16"
+        required
+      />
+    </div>
+    <button class="btn btn-lg" type="submit">Восстановить доступ</button>
+  </form>
+</details>
+{{end}}

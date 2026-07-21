@@ -1,0 +1,740 @@
+/* Оформление суперадминки (spec_17 §9.1).
+
+   Тот же визуальный словарь, что в админке хаба (design/DESIGN.md, spec_16):
+   графит, нулевой радиус, один тёплый красный акцент, утопление вместо
+   выпуклости, контур вместо заливки.
+
+   Но это ПРОСТОЙ CSS, а не Tailwind: сервис разворачивается отдельно от хаба,
+   и тащить ради одной страницы node-сборку незачем. Токены скопированы, а не
+   импортированы — так и записано в спеке (§9.1): связывать сборки двух
+   независимо разворачиваемых сервисов дороже, чем продублировать палитру.
+   ───────────────────────────────────────────────────────────────────────── */
+
+/* ── Шрифты. Свои, не с CDN: сервер может стоять без внешнего интернета. ──── */
+
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/manrope-cyrillic-ext.woff2") format("woff2");
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/manrope-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/manrope-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("fonts/manrope-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Казахские буквы (Ғ ғ Қ қ Ң ң Ұ ұ Ә ә) и стрелки, которых нет ни в Manrope,
+   ни в Roboto Mono. Здесь это не теория: названия клиентов — «Қарағанды»,
+   «Ақтөбе» — будут набраны неизбежно.
+
+   Семейство ОБЯЗАНО быть отдельным. Проверено в hub: если объявить запасное
+   тем же именем "Manrope", браузер не загрузит его вовсе — внутри одного
+   семейства начертание выбирается по весу и стилю ДО того, как дело дойдёт до
+   unicode-range. */
+@font-face {
+  font-family: "Manrope KK";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("fonts/inter-fallback.woff2") format("woff2");
+  unicode-range: U+0492-0493, U+049A-049B, U+04A2-04A3, U+04B0-04B1, U+04D8-04D9,
+    U+2190-2193, U+21BB, U+2713;
+}
+
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("fonts/robotomono-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("fonts/robotomono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ── Токены ───────────────────────────────────────────────────────────────── */
+
+:root {
+  --canvas: #141619;
+  --surface: #1a1d21;
+  --surface-soft: #202429;
+  --surface-muted: #1e2126;
+  --header: #0d0e10;
+
+  --table-header: #1e2126;
+  --row-zebra: #17191d;
+  --row-hover: #202429;
+
+  --text: #e8eaed;
+  --text-muted: #8b9198;
+  --text-soft: #666c73;
+  --text-inverse: #0d0e10;
+
+  --line: #26292e;
+  --line-soft: #1e2126;
+  --line-strong: #3a3e45;
+
+  --primary: #ff3d24;
+  --primary-hover: #ff5940;
+  --primary-soft: #2a1512;
+  --primary-border: #4a2018;
+  --focus-ring: #ff7a66;
+
+  --neutral-soft: #1e2126;
+  --neutral-border: #3a3e45;
+
+  --success: #35d07f;
+  --success-soft: #10251a;
+  --success-border: #1d4433;
+  --warning: #ffb020;
+  --warning-soft: #2a1f0a;
+  --warning-border: #4a3612;
+  --danger: #ff2d55;
+  --danger-soft: #2a1019;
+  --danger-border: #4a1b2c;
+  --offline: #6b7178;
+  --offline-soft: #1e2126;
+  --offline-border: #3a3e45;
+
+  --font-sans: "Manrope", "Manrope KK", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono: "Roboto Mono", "Manrope KK", ui-monospace, "SF Mono", Menlo,
+    Consolas, monospace;
+
+  --sp-xxs: 4px;
+  --sp-xs: 6px;
+  --sp-sm: 8px;
+  --sp-md: 12px;
+  --sp-lg: 16px;
+  --sp-xl: 24px;
+  --sp-2xl: 32px;
+}
+
+/* ── Сброс и основа ───────────────────────────────────────────────────────── */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+code,
+kbd,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+/* ── Шапка и шов ──────────────────────────────────────────────────────────── */
+
+.top {
+  background: var(--header);
+  border-bottom: 1px solid var(--line);
+  padding: 0 var(--sp-xl);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-xl);
+  height: 52px;
+}
+
+.top-brand {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.top nav {
+  display: flex;
+  gap: var(--sp-lg);
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.top nav a {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+.top nav a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+.top nav a.on {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+
+/* Шов: узкая полоса, отделяющая шелл от рабочей области. */
+.seam {
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--sp-xl);
+}
+
+.page-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-lg);
+  margin-bottom: var(--sp-lg);
+  flex-wrap: wrap;
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Маркер раздела с порядковым номером — та же схема, что в админке хаба. */
+.marker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-sm);
+  margin: var(--sp-xl) 0 var(--sp-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.marker::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.marker-ord {
+  color: var(--text-soft);
+}
+
+.lede {
+  color: var(--text-muted);
+  max-width: 62ch;
+  margin-bottom: var(--sp-lg);
+}
+
+.hint {
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+/* ── Панели ───────────────────────────────────────────────────────────────── */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.panel-head {
+  padding: var(--sp-md) var(--sp-lg);
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-md);
+}
+
+.panel-body {
+  padding: var(--sp-lg);
+}
+
+/* ── Формы ────────────────────────────────────────────────────────────────── */
+
+.field {
+  margin-bottom: var(--sp-md);
+}
+
+.field > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: var(--sp-xxs);
+}
+
+/* Утопление, а не выпуклость: контрол лежит НИЖЕ поверхности. */
+.input,
+select.input,
+textarea.input {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--sp-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--neutral-border);
+  border-radius: 0;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+textarea.input {
+  height: auto;
+  padding: var(--sp-sm) var(--sp-md);
+  resize: vertical;
+}
+
+.input::placeholder {
+  color: var(--text-soft);
+}
+
+.input:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring), 0 0 12px -2px var(--primary);
+}
+
+.input-error,
+.input[aria-invalid="true"] {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+/* Код TOTP и ключи вводятся как моноширинные: цифры не должны прыгать. */
+.input.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+/* ── Кнопки ───────────────────────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-xs);
+  height: 32px;
+  padding: 0 var(--sp-md);
+  border: 1px solid var(--neutral-border);
+  border-radius: 0;
+  background: var(--neutral-soft);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--surface-soft);
+  border-color: var(--line-strong);
+}
+.btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.btn-lg {
+  height: 36px;
+  padding: 0 var(--sp-lg);
+}
+
+.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-inverse);
+}
+.btn-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+.btn-danger:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+/* Отключённая кнопка теряет акцент целиком, а не гасится прозрачностью:
+   приглушённый красный остаётся самым ярким пятном в строке и продолжает
+   звать нажать. */
+.btn:disabled,
+.btn[disabled] {
+  background: var(--neutral-soft);
+  border-color: var(--line);
+  color: var(--text-soft);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.btn-row {
+  display: flex;
+  gap: var(--sp-sm);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* ── Таблицы ──────────────────────────────────────────────────────────────── */
+
+.table-box {
+  border: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+table.data th {
+  background: var(--table-header);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: left;
+  padding: var(--sp-sm) var(--sp-md);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+table.data td {
+  padding: var(--sp-sm) var(--sp-md);
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+}
+
+table.data tbody tr:nth-child(even) {
+  background: var(--row-zebra);
+}
+table.data tbody tr:hover {
+  background: var(--row-hover);
+}
+
+.col-num {
+  width: 1%;
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+.cell-name {
+  font-weight: 600;
+}
+.cell-sub {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.empty {
+  padding: var(--sp-2xl);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* ── Состояния ────────────────────────────────────────────────────────────── */
+
+/* Квадратный маркер плюс слово. Цвет никогда не единственный носитель
+   смысла — слово стоит рядом всегда. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-xs);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  flex: none;
+}
+
+.status-ok {
+  color: var(--success);
+}
+.status-conflict {
+  color: var(--danger);
+}
+.status-suspect {
+  color: var(--warning);
+}
+.status-off {
+  color: var(--offline);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-xxs);
+  padding: 2px var(--sp-sm);
+  border: 1px solid var(--line-strong);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.chip-danger {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+.chip-warning {
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+.chip-success {
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+/* ── Сообщения ────────────────────────────────────────────────────────────── */
+
+.alert {
+  border: 1px solid var(--line-strong);
+  border-left-width: 3px;
+  background: var(--surface);
+  padding: var(--sp-md) var(--sp-lg);
+  margin-bottom: var(--sp-lg);
+}
+.alert-danger {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+}
+.alert-warning {
+  border-color: var(--warning-border);
+  border-left-color: var(--warning);
+  background: var(--warning-soft);
+}
+.alert-success {
+  border-color: var(--success-border);
+  border-left-color: var(--success);
+  background: var(--success-soft);
+}
+.alert-title {
+  font-weight: 700;
+  margin-bottom: var(--sp-xxs);
+}
+
+/* ── Вход ─────────────────────────────────────────────────────────────────── */
+
+.auth {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-xl);
+}
+
+.auth-box {
+  width: 100%;
+  max-width: 380px;
+}
+
+.auth-mark {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+  margin-bottom: var(--sp-sm);
+}
+
+.auth-title {
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: var(--sp-xl);
+  letter-spacing: -0.01em;
+}
+
+.auth-box .btn {
+  width: 100%;
+}
+
+/* ── Секреты, показываемые один раз ───────────────────────────────────────── */
+
+.secret {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  letter-spacing: 0.1em;
+  background: var(--surface-muted);
+  border: 1px solid var(--line-strong);
+  padding: var(--sp-md);
+  word-break: break-all;
+  user-select: all;
+}
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--sp-sm);
+  list-style: none;
+}
+.codes li {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  padding: var(--sp-sm) var(--sp-md);
+  user-select: all;
+}
+
+/* ── Раскрывающийся блок ──────────────────────────────────────────────────── */
+
+.disclosure {
+  margin-top: var(--sp-xl);
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-md);
+}
+
+.disclosure > summary {
+  cursor: pointer;
+  color: var(--text-soft);
+  font-size: 12px;
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure > summary::before {
+  content: "+ ";
+  font-family: var(--font-mono);
+}
+.disclosure[open] > summary::before {
+  content: "− ";
+}
+.disclosure > summary:hover {
+  color: var(--text-muted);
+}
+
+.disclosure-body {
+  margin-top: var(--sp-md);
+}
+
+/* ── Отступы ──────────────────────────────────────────────────────────────── */
+
+/* Утилиты, а не style="" в разметке: CSP панели стоит в style-src 'self', и
+   атрибут style браузером БЛОКИРУЕТСЯ (style-src-attr наследует style-src).
+   Отступы, проставленные инлайном, просто не применялись — увидено на
+   скриншоте. Ослаблять политику ради вёрстки нельзя, поэтому классы. */
+.mt-sm {
+  margin-top: var(--sp-sm);
+}
+.mt-md {
+  margin-top: var(--sp-md);
+}
+.mt-lg {
+  margin-top: var(--sp-xl);
+}
+.mb-sm {
+  margin-bottom: var(--sp-sm);
+}
+.mb-md {
+  margin-bottom: var(--sp-md);
+}
+.mb-lg {
+  margin-bottom: var(--sp-lg);
+}
+
+/* ── Мелочи ───────────────────────────────────────────────────────────────── */
+
+.stack > * + * {
+  margin-top: var(--sp-md);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+.soft {
+  color: var(--text-soft);
+}
+.right {
+  text-align: right;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: var(--sp-md);
+  }
+  .top {
+    height: auto;
+    padding: var(--sp-sm) var(--sp-md);
+    flex-wrap: wrap;
+    gap: var(--sp-sm);
+  }
+}

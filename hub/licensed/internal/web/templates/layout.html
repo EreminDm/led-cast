@@ -1,0 +1,35 @@
+{{/* Каркас панели: шапка, шов, рабочая область. */}}
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{{.Title}}</title>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <header class="top">
+      <span class="top-brand">ledcast · лицензии</span>
+      <nav>
+        <a href="/" {{if eq .Nav "licenses"}}class="on"{{end}}>Ключи</a>
+        <a href="/conflicts" {{if eq .Nav "conflicts"}}class="on"{{end}}>Конфликты</a>
+        <a href="/clients" {{if eq .Nav "clients"}}class="on"{{end}}>Клиенты</a>
+        <a href="/events" {{if eq .Nav "events"}}class="on"{{end}}>Журнал</a>
+      </nav>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{.CSRF}}" />
+        <button class="btn" type="submit">Выйти</button>
+      </form>
+    </header>
+    <div class="seam"></div>
+
+    <main class="page">
+      {{if .Error}}
+      <div class="alert alert-danger"><div class="alert-title">Не вышло</div>{{.Error}}</div>
+      {{end}} {{if .Notice}}
+      <div class="alert alert-success">{{.Notice}}</div>
+      {{end}} {{template "content" .}}
+    </main>
+  </body>
+</html>

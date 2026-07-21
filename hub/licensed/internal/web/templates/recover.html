@@ -1,0 +1,43 @@
+{{define "content"}}
+<p class="auth-mark">ledcast</p>
+<h1 class="auth-title">Восстановление доступа</h1>
+
+{{if .Error}}
+<div class="alert alert-danger">{{.Error}}</div>
+{{end}}
+
+<p class="hint mb-lg">
+  Ссылка одноразовая. Задайте новый пароль — второй фактор и коды восстановления
+  будут выпущены заново, а все активные сессии погашены.
+</p>
+
+<form method="post" action="/recover" class="stack">
+  <input type="hidden" name="t" value="{{.Data}}" />
+  <div class="field">
+    <label for="password">Новый пароль</label>
+    <input
+      class="input"
+      id="password"
+      name="password"
+      type="password"
+      autocomplete="new-password"
+      minlength="12"
+      required
+      autofocus
+    />
+  </div>
+  <div class="field">
+    <label for="confirm">Ещё раз</label>
+    <input
+      class="input"
+      id="confirm"
+      name="confirm"
+      type="password"
+      autocomplete="new-password"
+      minlength="12"
+      required
+    />
+  </div>
+  <button class="btn btn-primary btn-lg" type="submit">Задать пароль</button>
+</form>
+{{end}}

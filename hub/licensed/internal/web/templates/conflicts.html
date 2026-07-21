@@ -1,0 +1,70 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">Конфликты</h1>
+</div>
+
+{{if not .Data}}
+<div class="panel">
+  <div class="empty">
+    <p>Конфликтов нет.</p>
+    <p class="hint mt-sm">
+      Здесь появляются лицензии, которые одновременно предъявляют несколько
+      запущенных экземпляров плеера.
+    </p>
+  </div>
+</div>
+{{else}}
+<p class="lede">
+  По этим лицензиям обновления не приходят <strong>ни одному</strong> из экранов
+  — пока в сети не останется один. Состояние снимается само, как только лишний
+  перестаёт выходить на связь.
+</p>
+
+{{range .Data}}
+<div class="panel mb-lg">
+  <div class="panel-head">
+    <span>
+      <span class="mono">{{.Key}}</span>
+      · {{.Label}}
+      <span class="cell-sub">{{dash .ClientName}}</span>
+    </span>
+    <a class="btn" href="/license/{{.Key}}">Открыть</a>
+  </div>
+  <div class="table-box">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Инстанс</th>
+          <th>Экран</th>
+          <th>Адрес</th>
+          <th>Первый контакт</th>
+          <th>Последний</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{$key := .Key}}
+        {{$csrf := $.CSRF}}
+        {{range .Instances}}
+        <tr>
+          <td class="mono nowrap">{{.InstanceID}}</td>
+          <td class="mono">{{.PlayerID}}</td>
+          <td class="mono cell-sub">{{dash .LastIP}}</td>
+          <td class="nowrap cell-sub">{{datetime .FirstSeen}}</td>
+          <td class="nowrap">{{datetime .LastSeen}}</td>
+          <td class="right">
+            <form method="post" action="/license/{{$key}}/resolve">
+              <input type="hidden" name="csrf" value="{{$csrf}}" />
+              <input type="hidden" name="instance" value="{{.InstanceID}}" />
+              <button class="btn" type="submit">Признать этот</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+{{end}}
+{{end}}

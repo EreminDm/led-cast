@@ -1,0 +1,63 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">Клиенты</h1>
+</div>
+
+{{if .Data}}
+<div class="table-box mb-lg">
+  <table class="data">
+    <thead>
+      <tr>
+        <th class="col-num">№</th>
+        <th>Клиент</th>
+        <th>Контакт</th>
+        <th>Ключей</th>
+        <th>Заметка</th>
+        <th>Заведён</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range $i, $c := .Data}}
+      <tr>
+        <td class="col-num">{{inc $i}}</td>
+        <td class="cell-name">{{$c.Name}}</td>
+        <td>{{dash $c.Contact}}</td>
+        <td>
+          {{$c.Keys}}
+          {{if $c.Conflicts}}<span class="chip chip-danger">конфликт {{$c.Conflicts}}</span>{{end}}
+        </td>
+        <td class="cell-sub">{{dash $c.Note}}</td>
+        <td class="nowrap">{{date $c.CreatedAt}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<div class="panel mb-lg">
+  <div class="empty">Клиентов пока нет.</div>
+</div>
+{{end}}
+
+<p class="marker"><span class="marker-ord">+</span> Новый клиент</p>
+<div class="panel">
+  <div class="panel-body">
+    <form method="post" action="/clients">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="name">Название</label>
+        <input class="input" id="name" name="name" required placeholder="ТОО Достык Медиа" />
+      </div>
+      <div class="field">
+        <label for="contact">Контакт</label>
+        <input class="input" id="contact" name="contact" placeholder="+7 700 000 00 00" />
+      </div>
+      <div class="field">
+        <label for="note">Заметка</label>
+        <input class="input" id="note" name="note" />
+      </div>
+      <button class="btn btn-primary" type="submit">Завести</button>
+    </form>
+  </div>
+</div>
+{{end}}

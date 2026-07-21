@@ -1,0 +1,39 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">Ключ выпущен</h1>
+</div>
+
+<div class="secret mb-lg">{{.Data.L.Key}}</div>
+
+<div class="panel mb-lg">
+  <div class="panel-body">
+    <table class="data">
+      <tbody>
+        <tr><td>Клиент</td><td class="cell-name">{{.Data.ClientName}}</td></tr>
+        <tr><td>Экран</td><td class="cell-name">{{.Data.L.Label}}</td></tr>
+        <tr>
+          <td>Привязка</td>
+          <td class="mono">
+            {{if .Data.L.BoundPlayer}}{{.Data.L.BoundPlayer}}{{else}}<span class="soft">при первой активации</span>{{end}}
+          </td>
+        </tr>
+        <tr><td>Срок</td><td>{{expiry .Data.L.ExpiresAt}}</td></tr>
+        <tr><td>Режим</td><td>{{.Data.L.Enforcement}}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="alert alert-warning">
+  <div class="alert-title">Что дальше</div>
+  Впишите ключ в <code>LEDCAST_LICENSE_KEY</code> в файле
+  <code>/etc/ledcast/hub.env</code> на экране и перезапустите плеер. Ключ не
+  секрет — его можно диктовать по телефону и печатать на наклейке.
+</div>
+
+<div class="btn-row">
+  <a class="btn btn-primary btn-lg" href="/license/{{.Data.L.Key}}">Открыть карточку</a>
+  <a class="btn btn-lg" href="/mint">Выпустить ещё</a>
+  <a class="btn btn-lg" href="/">К реестру</a>
+</div>
+{{end}}

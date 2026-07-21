@@ -1,0 +1,45 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">
+    Журнал{{if .Data.Key}} · {{.Data.Key}}{{end}}
+  </h1>
+  {{if .Data.Key}}<a class="btn" href="/events">Все события</a>{{end}}
+</div>
+
+<p class="lede">
+  Журнал только пополняется — записи не правятся и не удаляются. Когда клиент
+  позвонит со словами «у меня всё погасло», это единственное, что даст ответ,
+  что и когда произошло.
+</p>
+
+{{if not .Data.Events}}
+<div class="panel"><div class="empty">Событий нет.</div></div>
+{{else}}
+<div class="table-box">
+  <table class="data">
+    <thead>
+      <tr>
+        <th>Когда</th>
+        <th>Событие</th>
+        <th>Ключ</th>
+        <th>Кто</th>
+        <th>Подробности</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.Events}}
+      <tr>
+        <td class="nowrap mono">{{datetime .At}}</td>
+        <td class="nowrap"><span class="chip">{{.Kind}}</span></td>
+        <td class="mono nowrap">
+          {{if .LicenseKey}}<a href="/license/{{.LicenseKey}}">{{.LicenseKey}}</a>{{else}}—{{end}}
+        </td>
+        <td class="cell-sub nowrap">{{dash .Actor}}</td>
+        <td class="cell-sub">{{dash .Detail}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+{{end}}

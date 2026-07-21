@@ -1,0 +1,80 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">Выпуск ключа</h1>
+  <a class="btn" href="/">Назад</a>
+</div>
+
+{{if not .Data.Clients}}
+<div class="alert alert-warning">
+  <div class="alert-title">Сначала клиент</div>
+  Ключ выпускается на клиента — без этого через год будет не вспомнить, кому он
+  продан. <a href="/clients">Завести клиента</a>.
+</div>
+{{else}}
+<form method="post" action="/mint">
+  <input type="hidden" name="csrf" value="{{.CSRF}}" />
+
+  <p class="marker"><span class="marker-ord">01</span> Кому и куда</p>
+  <div class="panel">
+    <div class="panel-body">
+      <div class="field">
+        <label for="client">Клиент</label>
+        <select class="input" id="client" name="client" required>
+          <option value="">— выберите —</option>
+          {{range .Data.Clients}}
+          <option value="{{.ID}}">{{.Name}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="label">Метка экрана</label>
+        <input class="input" id="label" name="label" required
+          placeholder="ТРЦ Достык, фасад" />
+        <p class="hint mt-sm">По чему вы узна́ете этот экран через год.</p>
+      </div>
+      <div class="field">
+        <label for="player">player_id экрана</label>
+        <input class="input mono" id="player" name="player" placeholder="screen-r19f" />
+        <p class="hint mt-sm">
+          Можно оставить пустым — тогда ключ замкнётся на первый экран, который
+          его предъявит. Дальше он будет действителен только для него.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <p class="marker"><span class="marker-ord">02</span> Условия</p>
+  <div class="panel">
+    <div class="panel-body">
+      <div class="field">
+        <label for="until">Действует до</label>
+        <input class="input" id="until" name="until" type="date" />
+        <p class="hint mt-sm">
+          Пусто — бессрочная, до отзыва. Указанный день ещё рабочий.
+        </p>
+      </div>
+      <div class="field">
+        <label for="enforcement">Если лицензия заблокирована</label>
+        <select class="input" id="enforcement" name="enforcement">
+          <option value="freeze">Заморозить план — экран играет старое</option>
+          <option value="blackout">Погасить экран с уведомлением</option>
+        </select>
+        <p class="hint mt-sm">
+          По умолчанию заморозка: ложное срабатывание не должно стоить клиенту
+          эфира. Переключить можно потом, по конкретному ключу.
+        </p>
+      </div>
+      <div class="field">
+        <label for="note">Заметка</label>
+        <input class="input" id="note" name="note" placeholder="номер договора, условия" />
+      </div>
+    </div>
+  </div>
+
+  <div class="btn-row mt-lg">
+    <button class="btn btn-primary btn-lg" type="submit">Выпустить ключ</button>
+    <a class="btn btn-lg" href="/">Отмена</a>
+  </div>
+</form>
+{{end}}
+{{end}}

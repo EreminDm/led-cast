@@ -1,0 +1,222 @@
+{{define "content"}}
+<div class="page-head">
+  <h1 class="page-title">{{.Data.L.Label}}</h1>
+  <a class="btn" href="/">К реестру</a>
+</div>
+
+<div class="secret mb-lg">{{.Data.L.Key}}</div>
+
+{{if .Data.Conflict}}
+<div class="alert alert-danger">
+  <div class="alert-title">Конфликт</div>
+  Этот ключ одновременно предъявляют несколько запущенных экземпляров плеера.
+  Обновления не приходят ни одному из них. Если один из инстансов ниже — это
+  забытый включённым старый ящик, признайте живой: остальные будут вычеркнуты.
+</div>
+{{end}}
+
+{{/* ── Свойства ──────────────────────────────────────────────────────── */}}
+<p class="marker"><span class="marker-ord">01</span> Лицензия</p>
+<div class="panel mb-lg">
+  <div class="panel-body">
+    <table class="data">
+      <tbody>
+        <tr><td>Клиент</td><td class="cell-name">{{dash .Data.ClientName}}</td></tr>
+        <tr>
+          <td>Состояние</td>
+          <td>
+            {{if .Data.Conflict}}<span class="status status-conflict">конфликт</span>
+            {{else if eq .Data.L.Status "revoked"}}<span class="status status-off">отозвана</span>
+            {{else if eq .Data.L.Status "suspended"}}<span class="status status-suspect">приостановлена</span>
+            {{else if eq .Data.L.State "suspect"}}<span class="status status-suspect">подозрение</span>
+            {{else}}<span class="status status-ok">работает</span>{{end}}
+          </td>
+        </tr>
+        <tr>
+          <td>Привязана к экрану</td>
+          <td class="mono">
+            {{if .Data.L.BoundPlayer}}{{.Data.L.BoundPlayer}}
+            <span class="cell-sub">с {{date .Data.L.BoundAt}}</span>
+            {{else}}<span class="soft">не активирована — замкнётся на первый предъявивший экран</span>{{end}}
+          </td>
+        </tr>
+        <tr><td>Срок</td><td>{{expiry .Data.L.ExpiresAt}}</td></tr>
+        <tr><td>Выпущена</td><td>{{date .Data.L.IssuedAt}}</td></tr>
+        <tr>
+          <td>Если заблокирована</td>
+          <td>
+            {{if eq .Data.L.Enforcement "blackout"}}
+            <span class="chip chip-danger">гасить экран</span>
+            {{else}}
+            <span class="chip">замораживать план</span>
+            {{end}}
+          </td>
+        </tr>
+        <tr><td>Заметка</td><td class="cell-sub">{{dash .Data.L.Note}}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{/* ── Инстансы ──────────────────────────────────────────────────────── */}}
+<p class="marker"><span class="marker-ord">02</span> Кто предъявлял ключ</p>
+{{if not .Data.Instances}}
+<div class="panel mb-lg"><div class="empty">Экран ещё ни разу не выходил на связь.</div></div>
+{{else}}
+<div class="table-box mb-lg">
+  <table class="data">
+    <thead>
+      <tr>
+        <th>Инстанс</th>
+        <th>Экран</th>
+        <th>Адрес</th>
+        <th>Версия</th>
+        <th>Первый контакт</th>
+        <th>Последний</th>
+        {{if .Data.Conflict}}<th></th>{{end}}
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.Instances}}
+      <tr>
+        <td class="mono nowrap">{{.InstanceID}}</td>
+        <td class="mono">{{.PlayerID}}</td>
+        <td class="mono cell-sub">{{dash .LastIP}}</td>
+        <td class="cell-sub">{{dash .AgentVersion}}</td>
+        <td class="nowrap cell-sub">{{datetime .FirstSeen}}</td>
+        <td class="nowrap">{{datetime .LastSeen}}</td>
+        {{if $.Data.Conflict}}
+        <td class="right">
+          <form method="post" action="/license/{{$.Data.L.Key}}/resolve">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+            <input type="hidden" name="instance" value="{{.InstanceID}}" />
+            <button class="btn" type="submit">Признать этот</button>
+          </form>
+        </td>
+        {{end}}
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+{{/* ── Действия ──────────────────────────────────────────────────────── */}}
+<p class="marker"><span class="marker-ord">03</span> Действия</p>
+<div class="panel mb-lg">
+  <div class="panel-body stack">
+
+    <form method="post" action="/license/{{.Data.L.Key}}/expiry">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="until">Продлить или изменить срок</label>
+        <input class="input" id="until" name="until" type="date" />
+        <p class="hint mt-sm">Пусто — сделать бессрочной. Указанный день ещё рабочий.</p>
+      </div>
+      <button class="btn" type="submit">Изменить срок</button>
+    </form>
+
+    <form method="post" action="/license/{{.Data.L.Key}}/rebind">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="player">Перепривязать на другой экран</label>
+        <input class="input mono" id="player" name="player"
+          value="{{.Data.L.BoundPlayer}}" placeholder="screen-r19f" />
+        <p class="hint mt-sm">
+          Для честной замены железа с новым player_id. Прежние инстансы будут
+          вычеркнуты, привязка сменится, запись останется в журнале.
+        </p>
+      </div>
+      <button class="btn" type="submit">Перепривязать</button>
+    </form>
+
+    <form method="post" action="/license/{{.Data.L.Key}}/enforcement">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="mode">Поведение при блокировке</label>
+        <select class="input" id="mode" name="mode">
+          <option value="freeze" {{if eq .Data.L.Enforcement "freeze"}}selected{{end}}>
+            Заморозить план — экран играет старое
+          </option>
+          <option value="blackout" {{if eq .Data.L.Enforcement "blackout"}}selected{{end}}>
+            Погасить экран с уведомлением
+          </option>
+        </select>
+        <p class="hint mt-sm">
+          Гашение — крайняя мера по конкретному упрямому клону, а не режим по
+          умолчанию.
+        </p>
+      </div>
+      <button class="btn" type="submit">Сменить режим</button>
+    </form>
+
+    <form method="post" action="/license/{{.Data.L.Key}}/{{if .Data.Active}}suspend{{else}}resume{{end}}">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="reason">
+          {{if .Data.Active}}Приостановить{{else}}Возобновить{{end}} — причина
+        </label>
+        <input class="input" id="reason" name="reason" placeholder="попадёт в журнал" />
+      </div>
+      <button class="btn" type="submit">
+        {{if .Data.Active}}Приостановить{{else}}Возобновить{{end}}
+      </button>
+    </form>
+  </div>
+</div>
+
+{{/* ── Отзыв ─────────────────────────────────────────────────────────── */}}
+{{if ne .Data.L.Status "revoked"}}
+<details class="disclosure mb-lg">
+  <summary>Отозвать лицензию</summary>
+  <div class="disclosure-body">
+    <div class="alert alert-danger">
+      <div class="alert-title">Экран клиента перестанет получать обновления</div>
+      Действие обратимо — лицензию можно возобновить, — но запись об отзыве
+      останется в журнале навсегда.
+    </div>
+    <form method="post" action="/license/{{.Data.L.Key}}/revoke">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="tail">
+          Подтвердите: последняя группа ключа
+        </label>
+        <input class="input mono" id="tail" name="tail" required
+          maxlength="5" placeholder="XXXXX" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="rreason">Причина</label>
+        <input class="input" id="rreason" name="reason" placeholder="попадёт в журнал" />
+      </div>
+      <button class="btn btn-danger" type="submit">Отозвать</button>
+    </form>
+  </div>
+</details>
+{{end}}
+
+{{/* ── Журнал ────────────────────────────────────────────────────────── */}}
+<p class="marker">
+  <span class="marker-ord">04</span> Журнал
+</p>
+{{if not .Data.Events}}
+<div class="panel"><div class="empty">Событий нет.</div></div>
+{{else}}
+<div class="table-box">
+  <table class="data">
+    <thead>
+      <tr><th>Когда</th><th>Событие</th><th>Кто</th><th>Подробности</th></tr>
+    </thead>
+    <tbody>
+      {{range .Data.Events}}
+      <tr>
+        <td class="nowrap mono">{{datetime .At}}</td>
+        <td class="nowrap"><span class="chip">{{.Kind}}</span></td>
+        <td class="cell-sub nowrap">{{dash .Actor}}</td>
+        <td class="cell-sub">{{dash .Detail}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+{{end}}
