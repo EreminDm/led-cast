@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -47,8 +48,8 @@ func main() {
 		"срок аренды — офлайн-запас экрана (§6.2)")
 	renewAfter := flag.Duration("renew-after", conflict.DefaultRenewAfter,
 		"через сколько плееру советуют обновить аренду")
-	secureCookie := flag.Bool("secure-cookie", true,
-		"флаг Secure у сессионной куки; false ТОЛЬКО для локальной отладки по http")
+	secureCookie := flag.Bool("secure-cookie", envBool("LICENSED_SECURE_COOKIE", true),
+		"флаг Secure у сессионной куки; false ТОЛЬКО для отладки по http")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -142,4 +143,26 @@ func main() {
 		logger.Error("остановка", "err", err)
 	}
 	logger.Info("licensed остановлен")
+}
+
+// envBool читает булеву настройку из окружения — так её задаёт docker-compose,
+// которому переопределять весь CMD ради одного флага неудобно.
+//
+// Значение разбирается строго: непонятная строка НЕ трактуется как «выключено».
+// Ошибиться здесь опаснее обычного — молча выключенный Secure у сессионной куки
+// не проявляется никак, кроме того, что кука поедет по открытому HTTP.
+func envBool(name string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "":
+		return def
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		// До создания логгера ещё далеко (флаги разбираются раньше), поэтому
+		// пишем прямо в stderr и остаёмся на безопасном умолчании.
+		os.Stderr.WriteString("licensed: непонятное значение " + name + " — беру умолчание\n")
+		return def
+	}
 }

@@ -84,6 +84,10 @@ services:
       - .env
     environment:
       - TZ=${TZ:-Asia/Almaty}
+      # Кука сессии: без TLS браузер обязан отбросить куку с префиксом __Host-,
+      # поэтому в HTTP-контуре она переименовывается и теряет Secure (spec_17 §9).
+      # Ставить 0 — только на время обкатки по голому порту.
+      - LICENSED_SECURE_COOKIE=${LICENSED_SECURE_COOKIE:-1}
     volumes:
       - licensed-data:/data
     stop_grace_period: 10s
@@ -97,7 +101,11 @@ services:
       - .env
     ports:
       - "80:80"
-      - "443:443" # задел под TLS-фазу 2
+      - "443:443" # TLS включается заданием HUB_SITE/LICENSED_SITE доменами
+      # Суперадминка (spec_17 §9.3). Отдельный порт, а не путь внутри хаба:
+      # через хаб дороги туда нет. После переезда на домен с TLS публикацию
+      # снять — снаружи останется только 443.
+      - "${LICENSED_PORT:-8081}:8081"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

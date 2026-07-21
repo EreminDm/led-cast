@@ -32,7 +32,9 @@ echo
 echo "Секреты готовы. Дальше: проверь .env → make up"
 echo
 echo "Отдельно по spec_17 (лицензирование):"
-echo "  1. Впиши LICENSED_DOMAIN в .env и заведи для него A-запись на этот сервер."
+echo "  1. Панель поднимется на http://<этот-сервер>:8081 (LICENSED_PORT)."
+echo "     Для перехода на домен с TLS: LICENSED_SITE в .env + A-запись,"
+echo "     затем LICENSED_SECURE_COOKIE=1 и снять публикацию порта."
 echo "  2. После первого 'make up' настрой вход владельца:"
 echo "       docker compose exec licensed ledcast-licensed init -db /data/licensed.db"
 echo "     Секрет TOTP и коды восстановления показываются ОДИН раз — сохрани сразу."
