@@ -1,7 +1,10 @@
 package hubagent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -370,7 +373,36 @@ func (a *Agent) get(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// 409 LICENSE_BLOCKED (spec_17 §8.1) — не сетевая ошибка, а решение
+		// hub: лицензия экрана заблокирована. Обрабатывать её отдельно НЕ
+		// нужно — обычный путь ошибки уже делает ровно то, что требуется:
+		// tryFetch залогирует и выйдет, текущий план останется нетронутым,
+		// экран продолжит играть. Отличаем только ради внятного лога: иначе
+		// оператор будет искать проблему в сети, которой нет.
+		if resp.StatusCode == http.StatusConflict && bytes.Contains(body, []byte("LICENSE_BLOCKED")) {
+			return nil, fmt.Errorf("%w: %s", ErrLicenseBlocked, licenseReason(body))
+		}
 		return nil, fmt.Errorf("hub %s: status %d", url, resp.StatusCode)
 	}
 	return body, nil
+}
+
+// ErrLicenseBlocked — hub отказал в плане по лицензии (spec_17 §8.1).
+var ErrLicenseBlocked = errors.New("лицензия экрана заблокирована")
+
+// licenseReason достаёт причину из тела ошибки hub.
+func licenseReason(body []byte) string {
+	var e struct {
+		Message string `json:"message"`
+		Details struct {
+			Reason string `json:"reason"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(body, &e); err != nil {
+		return "причина не разобрана"
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	return e.Details.Reason
 }

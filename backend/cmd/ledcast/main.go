@@ -22,6 +22,8 @@ import (
 	"ledcast/internal/hubagent"
 	"ledcast/internal/hubreport"
 	"ledcast/internal/ingest"
+	"ledcast/internal/licenseagent"
+	"ledcast/internal/licenselease"
 	"ledcast/internal/mediasync"
 	"ledcast/internal/model"
 	"ledcast/internal/player"
@@ -57,6 +59,8 @@ func main() {
 	analyticsSampleEveryN := flag.Int("analytics-sample-every-n", 1, "снимать скриншоты для каждого N-го показа (spec_5); событие пишется всегда")
 	hubURL := flag.String("hub-url", os.Getenv("LEDCAST_HUB_URL"), "база hub для pull-раздачи (spec_7.4), напр. https://hub.example.com; пусто = агент выключен")
 	hubToken := flag.String("hub-token", os.Getenv("LEDCAST_HUB_TOKEN"), "bearer-токен к hub (/api/... и /media/)")
+	licenseKey := flag.String("license-key", os.Getenv("LEDCAST_LICENSE_KEY"), "лицензионный ключ экрана (spec_17); пусто = лицензирование выключено")
+	licensePoll := flag.Duration("license-poll", 5*time.Minute, "период лицензионного хартбита (spec_17 §6.2); влияет на скорость обнаружения конфликта и реакции на отзыв")
 	hubNATSURL := flag.String("hub-nats-url", os.Getenv("LEDCAST_HUB_NATS_URL"), "NATS для nudge (spec_7.3), напр. tls://nats.example.com:4222; пусто = только поллинг")
 	hubNATSCreds := flag.String("hub-nats-creds", os.Getenv("LEDCAST_HUB_NATS_CREDS"), "creds-файл (nkey/JWT) плеера для NATS")
 	hubPoll := flag.Duration("hub-poll", 60*time.Second, "период HTTP-поллинга плана hub (spec_7.4)")
@@ -232,6 +236,15 @@ func main() {
 		syncer.OnReady(scheduler.Notify) // готовность медиа → переоценка дня
 		go scheduler.Run(ctx)
 
+		// Лицензионный агент (spec_17 §11.3) — до репортера: его состояние
+		// едет в отчёт отдельным блоком. Ключ не задан или в бинарь не вшиты
+		// доверенные ключи подписи ⇒ nil, и парк работает как до spec_17.
+		lic := newLicenseAgent(*hubURL, *hubToken, ident.ID, *licenseKey, *licensePoll, db, logger)
+		var licSrc hubreport.LicenseSource
+		if lic != nil {
+			licSrc = licenseReportSource{lic, *licenseKey}
+		}
+
 		// Репортер (spec_7.7): исходящий снапшот в hub — ack применённой ревизии,
 		// heartbeat, что играет и готовность медиа (питает дашборд hub, 7.8).
 		reporter := hubreport.New(hubreport.Config{
@@ -243,12 +256,18 @@ func main() {
 			Media:    syncer,
 			Play:     scheduler,
 			Health:   hubreport.NewStoreHealth(db, *mediaDir),
+			License:  licSrc,
 			Logger:   logger,
 		})
 		agent.OnPlan(func(hubagent.Plan) { reporter.Notify() }) // ack по применению плана
 		syncer.OnReady(reporter.Notify)                         // готовность медиа изменилась
 		scheduler.OnChange(reporter.Notify)                     // сменился день/плейлист
 		go reporter.Run(ctx)
+
+		if lic != nil {
+			runLicenseAgent(ctx, lic, hub, reporter, ident.ID, *licenseKey)
+			slog.Info("license-agent enabled", "instance", lic.InstanceID())
+		}
 
 		slog.Info("hub-agent enabled", "hub", *hubURL, "player", ident.ID, "nats", *hubNATSURL != "")
 		go agent.Run(ctx)
@@ -340,4 +359,109 @@ func nightReloadLoop(ctx context.Context, hub *ws.Hub, st *state.State, hhmm str
 			slog.Info("night zone reload triggered", "at", hhmm)
 		}
 	}
+}
+
+// leasePublicKeys — доверенные публичные ключи подписи аренд (spec_17 §10),
+// вшиваются при сборке:
+//
+//	go build -ldflags "-X main.leasePublicKeys=<base64>[,<base64>]"
+//
+// Два значения через запятую нужны для ротации: парк обновляется не
+// одномоментно, и в момент смены ключа обе подписи обязаны приниматься.
+// Пусто (обычная dev-сборка) ⇒ проверять нечем, лицензирование выключено.
+var leasePublicKeys = ""
+
+// newLicenseAgent создаёт лицензионного агента, если он сконфигурирован.
+//
+// Возвращает nil, когда лицензирование выключено — это НОРМАЛЬНЫЙ режим для
+// dev-сборки и для парка, развёрнутого до spec_17.
+func newLicenseAgent(hubURL, hubToken, playerID, licenseKey string, poll time.Duration,
+	db *store.Store, logger *slog.Logger) *licenseagent.Agent {
+	if licenseKey == "" {
+		return nil
+	}
+	if leasePublicKeys == "" {
+		// Ключ задан, а проверить подпись нечем: это ошибка СБОРКИ, а не
+		// конфигурации. Молча работать «как будто всё хорошо» нельзя — иначе
+		// лицензирование окажется выключенным ровно там, где его включали.
+		slog.Warn("license-key задан, но в бинарь не вшиты ключи подписи аренд — лицензирование выключено",
+			"подсказка", `соберите с -ldflags "-X main.leasePublicKeys=<base64>"`)
+		return nil
+	}
+	keys, err := licenselease.ParsePublicKeys(leasePublicKeys)
+	if err != nil {
+		slog.Error("не разобраны вшитые ключи подписи аренд", "err", err)
+		return nil
+	}
+	return licenseagent.New(licenseagent.Config{
+		HubURL: hubURL, HubToken: hubToken, PlayerID: playerID,
+		LicenseKey: licenseKey, Version: version, TrustedKeys: keys,
+		Interval: poll,
+	}, db, logger)
+}
+
+// runLicenseAgent подписывает потребителей и запускает цикл.
+func runLicenseAgent(ctx context.Context, lic *licenseagent.Agent, wsHub *ws.Hub,
+	reporter *hubreport.Reporter, playerID, licenseKey string) {
+	lic.OnChange(func(st licenseagent.State) {
+		// Состояние едет в отчёт: оператор должен увидеть блокировку в админке
+		// хаба РАНЬШЕ, чем заметит её по контенту (spec_17 §8.3).
+		if reporter != nil {
+			reporter.Notify()
+		}
+		// Режим blackout (§8.2) — уведомление поверх сцены. Рендерер живёт в
+		// отдельном контексте (зоны = iframe), поэтому сигнал идёт по
+		// существующему WS-каналу, а не через модуль main-фрейма.
+		if wsHub != nil {
+			wsHub.Broadcast("license", nil, map[string]any{
+				"blocked":   st.Blocked(time.Now()),
+				"blackout":  st.Enforcement == licenselease.EnforceBlackout,
+				"verdict":   st.Verdict,
+				"message":   st.Message,
+				"keyTail":   licenseKeyTail(licenseKey),
+				"playerId":  playerID,
+				"expiresAt": st.ExpiresAt.Format(time.RFC3339),
+			})
+		}
+	})
+	go lic.Run(ctx)
+}
+
+// licenseReportSource переводит состояние агента в блок отчёта.
+//
+// Адаптер живёт здесь, а не в агенте: иначе агент зависел бы от репортера,
+// хотя связь между ними — вопрос проводки, а не предметной области.
+type licenseReportSource struct {
+	agent *licenseagent.Agent
+	key   string
+}
+
+func (s licenseReportSource) LicenseInfo() (hubreport.LicenseInfo, bool) {
+	st := s.agent.State()
+	if st.Verdict == "" && !st.HasLease {
+		return hubreport.LicenseInfo{}, false // ещё ни разу не спрашивали
+	}
+	info := hubreport.LicenseInfo{
+		KeyTail:     licenseKeyTail(s.key),
+		State:       st.Verdict,
+		Message:     st.Message,
+		Enforcement: st.Enforcement,
+		Blocked:     st.Blocked(time.Now()),
+	}
+	if !st.ExpiresAt.IsZero() {
+		info.ExpiresAt = st.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if !st.CheckedAt.IsZero() {
+		info.CheckedAt = st.CheckedAt.UTC().Format(time.RFC3339)
+	}
+	return info, true
+}
+
+// licenseKeyTail — последняя группа ключа для уведомления на экране: полный
+// ключ там не нужен, а хвоста достаточно, чтобы назвать его по телефону.
+func licenseKeyTail(key string) string {
+	if n := len(key); n >= 5 {
+		return key[n-5:]
+	}
+	return key
 }

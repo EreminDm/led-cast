@@ -29,6 +29,22 @@ type Report struct {
 	Playing  PlayingInfo `json:"playing"`
 	Media    MediaInfo   `json:"media"`
 	Health   HealthInfo  `json:"health"`
+	// License — состояние лицензии (spec_17 §11.3). Опционально: при выключенном
+	// лицензировании блока просто нет, и старый hub этого не заметит — он
+	// разбирает тело терпимо, без DisallowUnknownFields.
+	License *LicenseInfo `json:"license,omitempty"`
+}
+
+// LicenseInfo — что экран знает о своей лицензии. Доезжает до админки хаба,
+// чтобы оператор увидел блокировку РАНЬШЕ, чем заметит её по контенту (§8.3).
+type LicenseInfo struct {
+	KeyTail     string `json:"keyTail"` // последняя группа: полный ключ в отчёте не нужен
+	State       string `json:"state"`   // ok | conflict | revoked | …
+	Message     string `json:"message,omitempty"`
+	Enforcement string `json:"enforcement,omitempty"`
+	Blocked     bool   `json:"blocked"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	CheckedAt   string `json:"checkedAt,omitempty"`
 }
 
 type AgentInfo struct {
@@ -91,6 +107,12 @@ type HealthSource interface {
 	TransfersActive() int
 }
 
+// LicenseSource — состояние лицензии (реализует *licenseagent.Agent, spec_17).
+// nil ⇒ лицензирование выключено, блок в отчёт не попадёт.
+type LicenseSource interface {
+	LicenseInfo() (LicenseInfo, bool)
+}
+
 // Config — параметры репортера.
 type Config struct {
 	HubURL   string
@@ -101,6 +123,7 @@ type Config struct {
 	Media    MediaSource
 	Play     PlaySource
 	Health   HealthSource
+	License  LicenseSource // nil = лицензирование выключено
 	Logger   *slog.Logger
 }
 
@@ -202,6 +225,11 @@ func (r *Reporter) buildReport() Report {
 		BytesTotal:      ws.BytesTotal,
 		DownloadPercent: pctBytes(ws.BytesReady, ws.BytesTotal),
 		NotReady:        ws.NotReady,
+	}
+	if r.cfg.License != nil {
+		if info, ok := r.cfg.License.LicenseInfo(); ok {
+			rep.License = &info
+		}
 	}
 	rep.Health = HealthInfo{
 		Online:          true,
