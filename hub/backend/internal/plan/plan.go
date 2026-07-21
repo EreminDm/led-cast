@@ -93,7 +93,7 @@ func Evaluate(cand Candidate, adSlots map[string]int, bookings []Booking) Report
 	// Порядок целевых экранов + разбор целей.
 	var players []string
 	seen := map[string]bool{}
-	explicitAll := map[string][]int{}          // позиция на все дни
+	explicitAll := map[string][]int{}            // позиция на все дни
 	explicitDay := map[string]map[string][]int{} // позиция на день
 	hasAuto := map[string]bool{}
 	for _, t := range cand.Targets {
