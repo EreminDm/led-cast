@@ -92,28 +92,29 @@ export function Partners() {
           })
         }
       />
-      {err && <div className="text-xs text-rose-400 break-words">{err}</div>}
+      {err && <div className="alert">{err}</div>}
 
       {/* Шаг 2: работа с существующими — партнёры / ролики / предпросмотр */}
-      <div className="grid lg:grid-cols-[16rem_1fr_24rem] gap-6 items-start">
-        <section className="rounded border border-white/10">
-          <h2 className="text-sm font-semibold text-white/70 px-3 py-2 border-b border-white/10">
-            Партнёры ({partners.length})
+      <div className="marker">
+        Каталог<span className="marker-ord">02</span>
+      </div>
+      <div className="grid lg:grid-cols-[15rem_1fr_21rem] gap-6 items-start">
+        <section className="panel-box">
+          <h2 className="panel-head">
+            Партнёры · {String(partners.length).padStart(2, "0")}
           </h2>
           <div className="max-h-96 overflow-y-auto">
             {partners.map((p) => (
               <div
                 key={p.id}
-                className={`flex items-center justify-between px-3 py-2 cursor-pointer text-sm ${
-                  p.id === selected ? "bg-sky-600/20 text-white" : "text-white/70 hover:bg-white/5"
-                }`}
+                className={`list-row${p.id === selected ? " is-on" : ""}`}
                 onClick={() => setSelected(p.id)}
               >
-                <span className="truncate">
-                  {p.name} <span className="text-white/30 text-xs">({p.id})</span>
+                <span className="min-w-0 flex-1 truncate text-[13px]">
+                  {p.name} <span className="font-mono text-[11px] text-[var(--text-soft)]">{p.id}</span>
                 </span>
                 <button
-                  className="text-white/30 hover:text-rose-400 ml-2"
+                  className="btn-danger shrink-0"
                   title="Удалить (только без роликов и кампаний)"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -123,31 +124,29 @@ export function Partners() {
                     });
                   }}
                 >
-                  ✕
+                  ×
                 </button>
               </div>
             ))}
             {legacyCount > 0 && (
               <div
-                className={`px-3 py-2 cursor-pointer text-sm border-t border-white/10 ${
-                  selected === LEGACY ? "bg-amber-600/20 text-amber-200" : "text-amber-400/70 hover:bg-white/5"
-                }`}
+                className={`list-row text-[13px] ${selected === LEGACY ? "is-legacy" : "text-[var(--warning)]"}`}
                 title="Ролики, залитые до привязки к партнёрам: в кампаниях не предлагаются — удалите или перезалейте под партнёром"
                 onClick={() => setSelected(LEGACY)}
               >
                 Без партнёра ({legacyCount})
               </div>
             )}
-            {partners.length === 0 && <div className="px-3 py-6 text-xs text-white/30">Создайте первого партнёра выше.</div>}
+            {partners.length === 0 && <div className="px-4 py-6 text-[13px] text-[var(--text-soft)]">Создайте первого партнёра выше.</div>}
           </div>
         </section>
 
-        <section className="rounded border border-white/10">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
-            <h2 className="text-sm font-semibold text-white/70">
-              Ролики {selected === LEGACY ? "— без партнёра" : current ? `— ${current.name}` : ""} ({assets.length})
+        <section className="panel-box">
+          <div className="panel-head">
+            <h2 className="min-w-0 flex-1 truncate">
+              Ролики {selected === LEGACY ? "· без партнёра" : current ? `· ${current.name}` : ""} · {String(assets.length).padStart(2, "0")}
             </h2>
-            <label className={`btn-sky cursor-pointer ${!selected || selected === LEGACY || busy ? "opacity-50 pointer-events-none" : ""}`}>
+            <label className={`btn-sky cursor-pointer ${!selected || selected === LEGACY || busy ? "opacity-60 pointer-events-none" : ""}`}>
               {busy ? "Загрузка…" : "+ Ролик"}
               <input type="file" className="hidden" multiple onChange={(e) => upload(e.target.files)} />
             </label>
@@ -156,23 +155,21 @@ export function Partners() {
             {assets.map((a) => (
               <div
                 key={a.id}
-                className={`flex items-center gap-3 px-3 py-2 cursor-pointer text-sm border-t border-white/5 first:border-t-0 ${
-                  preview?.id === a.id ? "bg-sky-600/15" : "hover:bg-white/5"
-                }`}
+                className={`list-row${preview?.id === a.id ? " is-on" : ""}`}
                 onClick={() => setPreview(a)}
               >
                 {a.thumb ? (
-                  <img src={mediaUrl(a.thumb)} alt="" className="w-12 h-8 object-cover rounded bg-black shrink-0" />
+                  <img src={mediaUrl(a.thumb)} alt="" className="thumb" />
                 ) : (
-                  <div className="w-12 h-8 rounded bg-white/5 shrink-0" />
+                  <div className="thumb" />
                 )}
-                <span className="flex-1 truncate" title={a.name}>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={a.name}>
                   {a.name}
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[11px] bg-white/10 text-white/60 shrink-0">{a.kind}</span>
-                <span className="tabular-nums text-white/60 w-10 text-right shrink-0">{a.durSec}с</span>
+                <span className="chip shrink-0">{a.kind}</span>
+                <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-[var(--text-muted)]">{a.durSec}с</span>
                 <button
-                  className="text-white/30 hover:text-rose-400 shrink-0"
+                  className="btn-danger shrink-0"
                   title="Удалить (если не занят кампаниями)"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -183,43 +180,45 @@ export function Partners() {
                     });
                   }}
                 >
-                  ✕
+                  ×
                 </button>
               </div>
             ))}
             {assets.length === 0 && (
-              <div className="px-3 py-6 text-xs text-white/30">
+              <div className="px-4 py-6 text-[13px] text-[var(--text-soft)]">
                 {selected ? "Пусто — загрузите ролики этому партнёру." : "Выберите партнёра слева."}
               </div>
             )}
           </div>
         </section>
 
-        <section className="rounded border border-white/10 p-3">
-          <h2 className="text-sm font-semibold text-white/70 mb-2">Предпросмотр</h2>
-          {preview ? (
-            <div className="space-y-2">
-              {preview.kind === "image" ? (
-                <img src={mediaUrl(preview.path)} alt={preview.name} className="w-full rounded bg-black" />
-              ) : (
-                <video key={preview.id} src={mediaUrl(preview.path)} className="w-full rounded bg-black" controls autoPlay muted loop />
-              )}
-              <dl className="text-xs text-white/60 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                <dt className="text-white/30">Имя</dt>
-                <dd className="truncate" title={preview.name}>{preview.name}</dd>
-                <dt className="text-white/30">Тип</dt>
-                <dd>{preview.kind}</dd>
-                <dt className="text-white/30">Показ</dt>
-                <dd>{preview.durSec} с{preview.kind === "image" ? " (авто для картинок)" : ""}</dd>
-                <dt className="text-white/30">Разрешение</dt>
-                <dd>{preview.width}×{preview.height}</dd>
-                <dt className="text-white/30">Размер</dt>
-                <dd>{(preview.size / 1024 / 1024).toFixed(1)} МБ</dd>
-              </dl>
-            </div>
-          ) : (
-            <div className="text-xs text-white/30 py-6 text-center">Кликните ролик в списке — здесь появится предпросмотр.</div>
-          )}
+        <section className="panel-box">
+          <h2 className="panel-head">Предпросмотр</h2>
+          <div className="p-3.5">
+            {preview ? (
+              <div className="space-y-3.5">
+                {preview.kind === "image" ? (
+                  <img src={mediaUrl(preview.path)} alt={preview.name} className="w-full border border-[var(--line)] bg-[var(--surface-muted)]" />
+                ) : (
+                  <video key={preview.id} src={mediaUrl(preview.path)} className="w-full border border-[var(--line)] bg-[var(--surface-muted)]" controls autoPlay muted loop />
+                )}
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 font-mono text-[11px] text-[var(--text-muted)]">
+                  <dt className="text-[var(--text-soft)]">Имя</dt>
+                  <dd className="truncate" title={preview.name}>{preview.name}</dd>
+                  <dt className="text-[var(--text-soft)]">Тип</dt>
+                  <dd>{preview.kind}</dd>
+                  <dt className="text-[var(--text-soft)]">Показ</dt>
+                  <dd>{preview.durSec} с{preview.kind === "image" ? " (авто для картинок)" : ""}</dd>
+                  <dt className="text-[var(--text-soft)]">Разрешение</dt>
+                  <dd>{preview.width}×{preview.height}</dd>
+                  <dt className="text-[var(--text-soft)]">Размер</dt>
+                  <dd>{(preview.size / 1024 / 1024).toFixed(1)} МБ</dd>
+                </dl>
+              </div>
+            ) : (
+              <div className="py-6 text-center text-[13px] text-[var(--text-soft)]">Кликните ролик в списке — здесь появится предпросмотр.</div>
+            )}
+          </div>
         </section>
       </div>
     </div>
@@ -230,17 +229,19 @@ function CreatePartner({ onCreate }: { onCreate: (p: Partner) => void }) {
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   return (
-    <section className="rounded border border-white/10 p-3">
-      <h2 className="text-sm font-semibold text-white/70 mb-2">Создать партнёра</h2>
-      <div className="flex gap-2 items-end">
+    <section>
+      <div className="marker">
+        Создать партнёра<span className="marker-ord">01</span>
+      </div>
+      <div className="panel-box flex-row items-end gap-4 p-[18px_20px]">
         <Field label="id">
-          <input className="input font-mono" placeholder="partner-01" value={id} onChange={(e) => setId(e.target.value.trim())} />
+          <input className="input font-mono w-60" placeholder="partner-01" value={id} onChange={(e) => setId(e.target.value.trim())} />
         </Field>
         <Field label="Название">
           <input className="input" placeholder="Название партнёра" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <button
-          className="btn-sky whitespace-nowrap"
+          className="btn-sky btn-lg whitespace-nowrap"
           disabled={!id || !name}
           onClick={() => {
             onCreate({ id, name });

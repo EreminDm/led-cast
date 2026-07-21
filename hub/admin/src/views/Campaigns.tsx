@@ -33,7 +33,13 @@ const blankCampaign = (): Campaign => ({
   targets: [],
 });
 
-const PALETTE = ["#0ea5e9", "#f43f5e", "#22c55e", "#eab308", "#a855f7", "#f97316", "#14b8a6", "#ec4899"];
+// Единственное место системы, где оттенок означает принадлежность, а не состояние
+// (DESIGN.md § The one exception). Тона намеренно приглушены: насыщенные спорили бы
+// с акцентом, а различать восемь партнёров они обязаны, не перекрикивая его.
+const PALETTE = [
+  "var(--partner-1)", "var(--partner-2)", "var(--partner-3)", "var(--partner-4)",
+  "var(--partner-5)", "var(--partner-6)", "var(--partner-7)", "var(--partner-8)",
+];
 function partnerColor(id: string): string {
   let h = 0;
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -237,7 +243,7 @@ export function Campaigns({
 
   return (
     <div className="space-y-8">
-      {err && <div className="text-xs text-rose-400 break-all">{err}</div>}
+      {err && <div className="text-xs text-[var(--danger)] break-all">{err}</div>}
       {/* Редактор кампании — на всю ширину (spec_13 §11); список скрыт на время правки. */}
       {draft ? (
         <CampaignForm
@@ -338,17 +344,16 @@ function CampaignList({
 
   return (
     <section>
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-semibold text-white/70">
-          Кампании{hasFilter ? ` (${filtered.length} из ${campaigns.length})` : ` (${campaigns.length})`}
-        </h2>
-        <button className="btn-sky" onClick={onNew}>
+      <div className="marker">
+        Кампании{hasFilter ? ` · ${filtered.length} из ${campaigns.length}` : ` · ${String(campaigns.length).padStart(2, "0")}`}
+        <span className="marker-ord">01</span>
+        <button className="btn-sky btn-lg marker-action" onClick={onNew}>
           + Кампания
         </button>
       </div>
 
       {/* Фильтры */}
-      <div className="flex flex-wrap gap-2 mb-3">
+      <div className="mb-4 flex flex-wrap gap-2">
         <input
           className="input flex-1 min-w-[160px]"
           placeholder="Поиск по названию…"
@@ -374,16 +379,16 @@ function CampaignList({
         />
       </div>
 
-      <div className="overflow-x-auto rounded border border-white/10">
-        <table className="w-full text-sm">
-          <thead className="bg-white/5 text-white/50 text-xs">
+      <div className="table-box">
+        <table className="data">
+          <thead>
             <tr>
-              <th className="text-left px-3 py-2">Кампания</th>
-              <th className="text-left px-3 py-2">Партнёр</th>
-              <th className="text-left px-3 py-2">Период</th>
-              <th className="text-center px-3 py-2">Экраны</th>
-              <th className="text-left px-3 py-2">Статус</th>
-              <th className="px-3 py-2"></th>
+              <th>Кампания</th>
+              <th>Партнёр</th>
+              <th>Период</th>
+              <th>Экраны</th>
+              <th>Статус</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -392,28 +397,28 @@ function CampaignList({
               return (
                 <tr
                   key={c.id}
-                  className="border-t border-white/5 cursor-pointer hover:bg-white/[0.03] transition-colors"
+                  className="cursor-pointer"
                   onClick={() => setDetail(c)}
                 >
-                  <td className="px-3 py-2">
-                    <div className="font-medium">{c.name}</div>
-                    <div className="text-xs text-white/40">{c.creative?.kind ?? "—"}</div>
+                  <td>
+                    <div className="cell-name">{c.name}</div>
+                    <div className="cell-sub">{c.creative?.kind ?? "—"}</div>
                   </td>
-                  <td className="px-3 py-2">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full" style={{ background: partnerColor(c.partnerId) }} />
+                  <td>
+                    <span className="inline-flex items-center gap-2 text-[13px]">
+                      <span className="h-2 w-2 shrink-0" style={{ background: partnerColor(c.partnerId) }} />
                       {c.partnerName || c.partnerId || "—"}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-xs text-white/60">
+                  <td className="whitespace-nowrap font-mono text-[11px] text-[var(--text-muted)]">
                     {c.startDate} → {c.endDate}
                   </td>
-                  <td className="px-3 py-2 text-center tabular-nums">{screenCount}</td>
-                  <td className="px-3 py-2">
+                  <td className="font-mono tabular-nums">{screenCount}</td>
+                  <td>
                     <StatusChip status={c.status} />
                   </td>
                   <td
-                    className="px-3 py-2 whitespace-nowrap text-right"
+                    className="whitespace-nowrap text-right"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {c.status !== "completed" && c.status !== "canceled" && (
@@ -423,7 +428,7 @@ function CampaignList({
                     )}
                     {c.status !== "completed" && (
                       <button className="btn-danger" onClick={() => c.id && onDelete(c.id)}>
-                        ✕
+                        ×
                       </button>
                     )}
                   </td>
@@ -432,7 +437,7 @@ function CampaignList({
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-white/30">
+                <td colSpan={6} className="px-3 py-6 text-center text-[var(--text-soft)]">
                   {hasFilter ? "Ничего не найдено — измените фильтры." : "Пока нет кампаний."}
                 </td>
               </tr>
@@ -559,14 +564,14 @@ function CampaignForm({
   const refH = refScreen?.height || 1920;
 
   return (
-    <section className="rounded border border-white/10 p-4 space-y-4">
+    <section className="rounded border border-[var(--line)] p-4 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold flex items-center gap-2">
           {c.id ? "Кампания" : "Новая кампания"}
           {/* Статусом управляет система (spec_6 §4.2/§8). */}
           {c.id && <StatusChip status={c.status} />}
         </h3>
-        <button className="btn-ghost" onClick={onCancel} title="Закрыть">✕</button>
+        <button className="btn-ghost" onClick={onCancel} title="Закрыть">×</button>
       </div>
 
       {/* Шаг 1: партнёр (открывает его ролики, spec_6 §9.2) + мета кампании. */}
@@ -588,75 +593,77 @@ function CampaignForm({
       </div>
 
       {/* Шаг 2: целевые экраны. */}
-      <div className="border-t border-white/10 pt-3">
+      <div className="border-t border-[var(--line)] pt-3">
         <div className="label mb-1">2. Экраны ({screens.length})</div>
         <input className="input mb-2 max-w-xs" placeholder="Поиск экрана…" value={screenQuery} onChange={(e) => setScreenQuery(e.target.value)} />
         <div className="max-h-40 overflow-y-auto grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1 pr-1">
           {visiblePlayers.map((p) => (
             <label key={p.id} className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={screens.includes(p.id)} onChange={() => toggleScreen(p.id)} />
+              <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={screens.includes(p.id)} onChange={() => toggleScreen(p.id)} />
               <span className="flex-1 truncate">{p.name}</span>
-              <span className="text-white/30 text-xs">{p.id}</span>
+              <span className="text-[var(--text-soft)] text-xs">{p.id}</span>
             </label>
           ))}
           {visiblePlayers.length === 0 && (
-            <div className="text-xs text-white/30">{players.length === 0 ? "Нет экранов в реестре." : "Ничего не найдено."}</div>
+            <div className="text-xs text-[var(--text-soft)]">{players.length === 0 ? "Нет экранов в реестре." : "Ничего не найдено."}</div>
           )}
         </div>
       </div>
 
       {/* Шаг 3: даты, режим слотов и календарь занятости (spec_13 §11.1). */}
-      <div className="border-t border-white/10 pt-3 space-y-2">
+      <div className="border-t border-[var(--line)] pt-3 space-y-2">
         <div className="label">3. Даты и слоты</div>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="С"><input className="input" type="date" value={c.startDate} onChange={(e) => setStart(e.target.value)} /></Field>
           <Field label="По"><input className="input" type="date" min={c.startDate} value={c.endDate} onChange={(e) => setEnd(e.target.value)} /></Field>
-          <div className="flex items-center gap-1 text-xs pb-1">
-            <span className="text-white/40 mr-1">Слоты:</span>
-            <button className={`px-2 py-1 rounded ${mode === "auto" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`} onClick={() => switchMode("auto")}>автоматически</button>
-            <button className={`px-2 py-1 rounded ${mode === "manual" ? "bg-sky-600 text-white" : "bg-white/5 text-white/50 hover:bg-white/10"}`} onClick={() => switchMode("manual")}>вручную</button>
+          <div className="flex items-center gap-2 pb-0.5">
+            <span className="label mb-0">Слоты</span>
+            <div className="segmented">
+              <button className={mode === "auto" ? "is-on" : ""} onClick={() => switchMode("auto")}>автоматически</button>
+              <button className={mode === "manual" ? "is-on" : ""} onClick={() => switchMode("manual")}>вручную</button>
+            </div>
           </div>
         </div>
-        {calendar ?? (screens.length === 0 && <p className="text-[11px] text-white/30">Выберите экраны — появится календарь занятости.</p>)}
+        {calendar ?? (screens.length === 0 && <p className="text-[11px] text-[var(--text-soft)]">Выберите экраны — появится календарь занятости.</p>)}
       </div>
 
       {/* Шаг 4: креатив — версии базы + альфа-слои (spec_13 §11.3). */}
-      <div className="border-t border-white/10 pt-3 space-y-2">
+      <div className="border-t border-[var(--line)] pt-3 space-y-2">
         <div className="label">4. Креатив{partnerReady ? "" : " — сначала выберите партнёра"}</div>
         {partnerReady && assets.length === 0 && (
-          <p className="text-[11px] text-amber-400/80">У партнёра нет роликов — загрузите на вкладке «Партнёры».</p>
+          <p className="text-[11px] text-[var(--warning)]">У партнёра нет роликов — загрузите на вкладке «Партнёры».</p>
         )}
         <div className="grid lg:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <div className="text-xs text-white/60">Базовый ролик · версии (ротация по циклам, §5)</div>
+            <div className="text-xs text-[var(--text-muted)]">Базовый ролик · версии (ротация по циклам, §5)</div>
             <VersionRows versions={cr.base} assets={assets} partnerReady={partnerReady} withWidget onChange={(base) => setCreative({ base, durSec: shortestBaseDur(base, assets) })} />
             <div className="grid grid-cols-2 gap-2 pt-1">
-              <label className="text-[11px] text-white/40">Fit
+              <label className="text-[11px] text-[var(--text-soft)]">Fit
                 <select className="input mt-0.5" value={cr.fit} onChange={(e) => setCreative({ fit: e.target.value })}>
                   <option value="cover">cover</option>
                   <option value="contain">contain</option>
                 </select>
               </label>
-              <label className="text-[11px] text-white/40">Длит., с (авто = короткий)
+              <label className="text-[11px] text-[var(--text-soft)]">Длит., с (авто = короткий)
                 <input className="input mt-0.5 tabular-nums" type="number" min={0} value={cr.durSec} onChange={(e) => setCreative({ durSec: Number(e.target.value) || 0 })} />
               </label>
             </div>
           </div>
           <div className="space-y-2">
-            <div className="text-xs text-white/60">Альфа-слои (поверх ролика в его слоте, §6)</div>
+            <div className="text-xs text-[var(--text-muted)]">Альфа-слои (поверх ролика в его слоте, §6)</div>
             <AlphaLayers alpha={cr.alpha} assets={assets} partnerReady={partnerReady} refW={refW} refH={refH} onChange={(alpha) => setCreative({ alpha })} />
           </div>
         </div>
       </div>
 
       {manualIncomplete && (
-        <div className="text-xs text-amber-400/90">Ручной режим: каждому дню каждого экрана нужна позиция — заполните календарь.</div>
+        <div className="text-xs text-[var(--warning)]/90">Ручной режим: каждому дню каждого экрана нужна позиция — заполните календарь.</div>
       )}
-      {conflicts && <div className="text-xs text-rose-300">Есть конфликты слотов — переставьте позиции в календаре, смените даты или снимите спорные экраны.</div>}
-      {err && <div className="text-xs text-rose-400 break-words">{err}</div>}
-      <div className="flex gap-2 pt-3 border-t border-white/10">
-        <button className="btn-sky" disabled={!canSave || saving} onClick={save}>{saving ? "…" : "Сохранить"}</button>
-        <button className="btn-ghost" onClick={onCancel}>Отмена</button>
+      {conflicts && <div className="text-xs text-[var(--danger)]">Есть конфликты слотов — переставьте позиции в календаре, смените даты или снимите спорные экраны.</div>}
+      {err && <div className="text-xs text-[var(--danger)] break-words">{err}</div>}
+      <div className="flex gap-2 pt-3 border-t border-[var(--line)]">
+        <button className="btn-sky btn-lg" disabled={!canSave || saving} onClick={save}>{saving ? "…" : "Сохранить"}</button>
+        <button className="btn-ghost btn-lg" onClick={onCancel}>Отмена</button>
       </div>
     </section>
   );
@@ -687,7 +694,7 @@ function VersionRows({ versions, assets, partnerReady, onChange, withWidget }: {
       {versions.map((v, i) => (
         <div key={i} className="space-y-1">
           <div className="flex items-center gap-1">
-            <span className="text-white/30 text-[11px] w-4 tabular-nums text-right">{i + 1}</span>
+            <span className="text-[var(--text-soft)] text-[11px] w-4 tabular-nums text-right">{i + 1}</span>
             <select className="input flex-1 text-xs" disabled={!partnerReady} value={v.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
               <option value="">{assets.length ? "— файл —" : "нет файлов"}</option>
               {assets.map((a) => (
@@ -814,21 +821,21 @@ function TimeWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange,
   const nowName = hit ? assets.find((a) => a.id === hit.assetId)?.name ?? "ролик окна" : baseName;
 
   return (
-    <div className="ml-5 rounded border border-sky-500/30 bg-sky-500/5 p-2 space-y-1.5">
+    <div className="ml-5 space-y-1.5 border border-[var(--line)] bg-[var(--surface-muted)] p-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-sky-300">Виджет: ротация по времени</span>
+        <span className="text-[11px] font-medium text-[var(--primary)]">Виджет: ротация по времени</span>
         <button className="btn-ghost px-2 text-[11px]" title="убрать виджет с версии" onClick={onRemove}>убрать виджет</button>
       </div>
-      <p className="text-[10px] text-white/40">
+      <p className="text-[10px] text-[var(--text-soft)]">
         Вне окон играет базовый ролик версии ({baseName}). Время — местное для каждого экрана. Всё в одном слоте.
       </p>
       {slots.map((s, i) => {
         const overnight = s.fromMin > s.toMin;
         return (
-          <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-red-500/15" : ""}`}>
+          <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-[var(--danger-soft)]" : ""}`}>
             <input type="time" className="input text-xs w-[5.5rem]" value={minToHHMM(s.fromMin)} disabled={!partnerReady}
               onChange={(e) => setSlots(sortByStart(slots.map((x, j) => (j === i ? { ...x, fromMin: hhmmToMin(e.target.value) } : x))))} />
-            <span className="text-white/30 text-[11px]">–</span>
+            <span className="text-[var(--text-soft)] text-[11px]">–</span>
             <input type="time" className="input text-xs w-[5.5rem]" value={minToHHMM(s.toMin)} disabled={!partnerReady}
               onChange={(e) => setAt(i, { toMin: hhmmToMin(e.target.value) })} />
             <select className="input flex-1 text-xs" disabled={!partnerReady} value={s.assetId} onChange={(e) => setAt(i, { assetId: e.target.value })}>
@@ -838,15 +845,15 @@ function TimeWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange,
               ))}
             </select>
             <input className="input w-14 text-xs" placeholder="Утро" title="ярлык окна" value={s.label ?? ""} onChange={(e) => setAt(i, { label: e.target.value })} />
-            {overnight && <span className="text-[10px] text-amber-400/80" title="окно оборачивается через полночь">↻</span>}
+            {overnight && <span className="text-[10px] text-[var(--warning)]" title="окно оборачивается через полночь">↻</span>}
             <button className="btn-ghost px-2" title="убрать окно" disabled={slots.length <= 1} onClick={() => del(i)}>−</button>
           </div>
         );
       })}
-      {bad.size > 0 && <p className="text-[10px] text-red-400">Окна пересекаются — разведите по времени.</p>}
+      {bad.size > 0 && <p className="text-[10px] text-[var(--danger)]">Окна пересекаются — разведите по времени.</p>}
       <div className="flex items-center justify-between">
         <button className="btn-ghost text-[11px]" disabled={!partnerReady || slots.length >= MAX_TIME_SLOTS} onClick={add}>+ окно</button>
-        <span className="text-[10px] text-white/40">сейчас {minToHHMM(nowMin)} → {nowName}</span>
+        <span className="text-[10px] text-[var(--text-soft)]">сейчас {minToHHMM(nowMin)} → {nowName}</span>
       </div>
     </div>
   );
@@ -869,7 +876,7 @@ function AlphaLayers({ alpha, assets, partnerReady, refW, refH, onChange }: {
       {alpha.map((l, i) => (
         <AlphaLayerCard key={i} idx={i} layer={l} assets={assets} partnerReady={partnerReady} refW={refW} refH={refH} onChange={(patch) => setAt(i, patch)} onDelete={() => del(i)} />
       ))}
-      {alpha.length === 0 && <p className="text-[11px] text-white/30">Слоёв нет. Добавьте, если нужен альфа-канал поверх ролика.</p>}
+      {alpha.length === 0 && <p className="text-[11px] text-[var(--text-soft)]">Слоёв нет. Добавьте, если нужен альфа-канал поверх ролика.</p>}
       <button className="btn-ghost text-[11px]" disabled={!partnerReady} onClick={add}>+ альфа-слой</button>
     </div>
   );
@@ -888,14 +895,14 @@ function AlphaLayerCard({ idx, layer, assets, partnerReady, refW, refH, onChange
   onDelete: () => void;
 }) {
   return (
-    <div className="rounded border border-white/10 p-2 space-y-2">
+    <div className="space-y-2 border border-[var(--line)] bg-[var(--surface)] p-3">
       <div className="flex items-center justify-between">
-        <span className="text-xs text-white/60">Слой {idx + 1}</span>
-        <button className="btn-ghost px-2" title="убрать слой" onClick={onDelete}>✕</button>
+        <span className="label mb-0">Слой {idx + 1}</span>
+        <button className="btn-ghost px-2" title="убрать слой" onClick={onDelete}>×</button>
       </div>
-      <div className="flex gap-1">
+      <div className="segmented w-full">
         {(["fullscreen", "adzone", "regions"] as AlphaPlacement[]).map((pl) => (
-          <button key={pl} className={`flex-1 rounded border px-1.5 py-1 text-[11px] ${layer.placement === pl ? "border-sky-400/60 bg-sky-500/20 text-sky-200" : "border-white/10 text-white/50 hover:border-white/20"}`} onClick={() => onChange({ placement: pl })}>
+          <button key={pl} className={`flex-1 ${layer.placement === pl ? "is-on" : ""}`} onClick={() => onChange({ placement: pl })}>
             {PLACEMENT_LABEL[pl]}
           </button>
         ))}
@@ -903,9 +910,9 @@ function AlphaLayerCard({ idx, layer, assets, partnerReady, refW, refH, onChange
       {layer.placement === "regions" && (
         <RegionsEditor regions={layer.regions ?? []} refW={refW} refH={refH} onChange={(regions) => onChange({ regions })} />
       )}
-      <div className="flex gap-1 text-[11px]">
+      <div className="segmented w-full">
         {(["local", "api"] as AlphaSource[]).map((s) => (
-          <button key={s} className={`flex-1 rounded border px-1.5 py-1 ${layer.source === s ? "border-violet-400/60 bg-violet-500/20 text-violet-200" : "border-white/10 text-white/50 hover:border-white/20"}`} onClick={() => onChange({ source: s })}>
+          <button key={s} className={`flex-1 ${layer.source === s ? "is-on" : ""}`} onClick={() => onChange({ source: s })}>
             {s === "local" ? "файл" : "API-интеграция"}
           </button>
         ))}
@@ -915,7 +922,7 @@ function AlphaLayerCard({ idx, layer, assets, partnerReady, refW, refH, onChange
       ) : (
         <div>
           <input className="input font-mono text-[11px]" placeholder="https://api.example/asset" value={layer.apiUrl ?? ""} onChange={(e) => onChange({ apiUrl: e.target.value })} />
-          <p className="text-[10px] text-amber-400/80 mt-1">интеграция — будущая спека (spec_14); слой пока не попадёт в раздачу.</p>
+          <p className="text-[10px] text-[var(--warning)] mt-1">интеграция — будущая спека (spec_14); слой пока не попадёт в раздачу.</p>
         </div>
       )}
     </div>
@@ -941,19 +948,19 @@ function RegionsEditor({ regions, refW, refH, onChange }: {
       {regions.length > 0 && (
         <div className="flex flex-col items-center gap-0.5">
           <RegionCanvas regions={regions} refW={refW} refH={refH} onChange={onChange} />
-          <span className="text-[10px] text-white/30">модель экрана {refW}×{refH} px · тяни точки</span>
+          <span className="text-[10px] text-[var(--text-soft)]">модель экрана {refW}×{refH} px · тяни точки</span>
         </div>
       )}
       {regions.map((q, i) => (
-        <div key={i} className="rounded border border-white/10 p-1.5">
+        <div key={i} className="rounded border border-[var(--line)] p-1.5">
           <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] text-white/40">фигура {i + 1} · px панели</span>
+            <span className="text-[10px] text-[var(--text-soft)]">фигура {i + 1} · px панели</span>
             <button className="btn-ghost px-1.5 text-[11px]" title="убрать фигуру" onClick={() => del(i)}>−</button>
           </div>
           <div className="grid grid-cols-2 gap-1">
             {(["tl", "tr", "bl", "br"] as (keyof Quad)[]).map((corner) => (
               <div key={corner} className="flex items-center gap-1">
-                <span className="text-[10px] text-white/40 w-5 uppercase">{corner}</span>
+                <span className="text-[10px] text-[var(--text-soft)] w-5 uppercase">{corner}</span>
                 <input className="input text-[11px] tabular-nums w-full px-1" type="number" title={`${corner} x`} value={q[corner].x} onChange={(e) => setCorner(i, corner, "x", Number(e.target.value) || 0)} />
                 <input className="input text-[11px] tabular-nums w-full px-1" type="number" title={`${corner} y`} value={q[corner].y} onChange={(e) => setCorner(i, corner, "y", Number(e.target.value) || 0)} />
               </div>
@@ -961,7 +968,7 @@ function RegionsEditor({ regions, refW, refH, onChange }: {
           </div>
         </div>
       ))}
-      {regions.length === 0 && <p className="text-[10px] text-amber-400/80">добавьте хотя бы одну фигуру</p>}
+      {regions.length === 0 && <p className="text-[10px] text-[var(--warning)]">добавьте хотя бы одну фигуру</p>}
       <button className="btn-ghost text-[11px]" onClick={add}>+ фигура</button>
     </div>
   );
@@ -994,7 +1001,7 @@ function RegionCanvas({ regions, refW, refH, onChange }: {
       ref={svgRef}
       width={cw}
       height={ch}
-      className="border border-white/20 bg-black/40 touch-none"
+      className="border border-[var(--line-strong)] bg-black/40 touch-none"
       onPointerMove={(e) => move(e.clientX, e.clientY)}
       onPointerUp={() => (drag.current = null)}
     >
@@ -1082,11 +1089,11 @@ function TempWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange,
         <span className="text-[11px] font-medium text-orange-300">Виджет: по температуре</span>
         <button className="btn-ghost px-2 text-[11px]" title="убрать виджет с версии" onClick={onRemove}>убрать виджет</button>
       </div>
-      <p className="text-[10px] text-white/40">
+      <p className="text-[10px] text-[var(--text-soft)]">
         Ниже первого порога / при неизвестной t° играет базовый ролик версии ({baseName}). Температура — уличная в городе экрана.
       </p>
       <div className="flex items-center gap-2 text-[11px]">
-        <span className="text-white/50">Город:</span>
+        <span className="text-[var(--text-muted)]">Город:</span>
         <label className="flex items-center gap-1"><input type="radio" checked={t.citySource === "screen"} onChange={() => patch({ citySource: "screen" })} /> по экрану</label>
         <label className="flex items-center gap-1"><input type="radio" checked={t.citySource === "fixed"} onChange={() => patch({ citySource: "fixed" })} /> фиксированный</label>
         {t.citySource === "fixed" && (
@@ -1094,11 +1101,11 @@ function TempWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange,
         )}
       </div>
       {ths.map((x, i) => (
-        <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-red-500/15" : ""}`}>
-          <span className="text-white/40 text-[11px]">t° ≥</span>
+        <div key={i} className={`flex items-center gap-1 rounded px-1 ${bad.has(i) ? "bg-[var(--danger-soft)]" : ""}`}>
+          <span className="text-[var(--text-soft)] text-[11px]">t° ≥</span>
           <input type="number" className="input w-16 text-xs" value={x.atOrAboveC}
             onChange={(e) => patch({ thresholds: sortByTemp(ths.map((y, j) => (j === i ? { ...y, atOrAboveC: Number(e.target.value) } : y))) })} disabled={!partnerReady} />
-          <span className="text-white/40 text-[11px]">°C →</span>
+          <span className="text-[var(--text-soft)] text-[11px]">°C →</span>
           <select className="input flex-1 text-xs" disabled={!partnerReady} value={x.assetId} onChange={(e) => setTh(i, { assetId: e.target.value })}>
             <option value="">{assets.length ? "— ролик —" : "нет файлов"}</option>
             {assets.map((a) => (<option key={a.id} value={a.id}>{a.name} ({a.kind})</option>))}
@@ -1107,16 +1114,16 @@ function TempWidgetEditor({ widget, baseAssetId, assets, partnerReady, onChange,
           <button className="btn-ghost px-2" title="убрать порог" disabled={ths.length <= 1} onClick={() => delTh(i)}>−</button>
         </div>
       ))}
-      {bad.size > 0 && <p className="text-[10px] text-red-400">Пороги должны строго возрастать.</p>}
+      {bad.size > 0 && <p className="text-[10px] text-[var(--danger)]">Пороги должны строго возрастать.</p>}
       <div className="flex items-center justify-between">
         <button className="btn-ghost text-[11px]" disabled={!partnerReady || ths.length >= MAX_THRESHOLDS} onClick={addTh}>+ порог</button>
-        <div className="flex items-center gap-2 text-[10px] text-white/40">
+        <div className="flex items-center gap-2 text-[10px] text-[var(--text-soft)]">
           {t.citySource === "screen" ? (
             <span>t° берётся из города каждого экрана</span>
           ) : (
             <>
               <button className="btn-ghost px-2 text-[10px]" disabled={!previewCity} onClick={() => void fetchTemp()}>показать t° сейчас</button>
-              {tempErr && <span className="text-red-400">{tempErr}</span>}
+              {tempErr && <span className="text-[var(--danger)]">{tempErr}</span>}
               {temp != null && <span>сейчас {temp}° → {pickedName}</span>}
             </>
           )}
@@ -1136,10 +1143,10 @@ function shortestBaseDur(base: CreativeVersion[], assets: Asset[]): number {
 }
 
 const STATUS_CHIP: Record<string, string> = {
-  scheduled: "bg-blue-500/20 text-blue-300",
-  active:    "bg-green-500/20 text-green-300",
-  completed: "bg-white/10 text-white/40",
-  canceled:  "bg-red-500/20 text-red-300",
+  scheduled: "status-progress",   // ждёт своего дня — янтарь, как всякая незавершённая работа
+  active:    "status-online",
+  completed: "status-unknown",
+  canceled:  "status-failed",
 };
 const STATUS_LABEL: Record<string, string> = {
   scheduled: "запланирована",
@@ -1149,7 +1156,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 function StatusChip({ status }: { status: string }) {
   return (
-    <span className={`px-2 py-0.5 rounded text-[11px] font-normal ${STATUS_CHIP[status] ?? "bg-white/10 text-white/60"}`}>
+    <span className={`status ${STATUS_CHIP[status] ?? "status-unknown"}`}>
       {STATUS_LABEL[status] ?? status}
     </span>
   );
@@ -1185,24 +1192,24 @@ function MultiSelect({
   return (
     <div ref={ref} className="relative">
       <button
-        className={`input flex items-center gap-1.5 min-w-[120px] justify-between text-left ${active ? "border-sky-500/50" : ""}`}
+        className={`input flex items-center gap-1.5 min-w-[120px] justify-between text-left ${active ? "border-[var(--primary)]" : ""}`}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className={active ? "text-white" : "text-white/50"}>
+        <span className={active ? "text-white" : "text-[var(--text-muted)]"}>
           {active ? `${label} (${selected.length})` : label}
         </span>
-        <span className="text-white/30 ml-2">▾</span>
+        <span className="text-[var(--text-soft)] ml-2">▾</span>
       </button>
       {open && (
-        <div className="absolute z-20 top-full mt-1 left-0 min-w-full bg-[#1c1c2e] border border-white/10 rounded shadow-xl py-1">
+        <div className="absolute z-20 top-full mt-1 left-0 min-w-full bg-[#1c1c2e] border border-[var(--line)] rounded shadow-xl py-1">
           {options.map((o) => (
             <label
               key={o.value}
-              className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer hover:bg-white/5 select-none"
+              className="flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer hover:bg-[var(--surface-muted)] select-none"
             >
               <input
                 type="checkbox"
-                className="accent-sky-500"
+                className="accent-[var(--primary)]"
                 checked={selected.includes(o.value)}
                 onChange={() => toggle(o.value)}
               />
@@ -1211,7 +1218,7 @@ function MultiSelect({
           ))}
           {active && (
             <button
-              className="w-full text-left px-3 py-1.5 text-xs text-white/40 hover:text-white/60 border-t border-white/5 mt-1"
+              className="w-full text-left px-3 py-1.5 text-xs text-[var(--text-soft)] hover:text-[var(--text-muted)] border-t border-[var(--line-soft)] mt-1"
               onClick={() => { onChange([]); setOpen(false); }}
             >
               Сбросить
@@ -1248,16 +1255,16 @@ function WidgetSummary({ widget, assetName }: { widget: Widget; assetName: (id?:
     const tod = widget.timeOfDay;
     const slots = tod?.slots ?? [];
     return (
-      <div className="mt-1.5 space-y-0.5 text-xs text-white/60">
+      <div className="mt-1.5 space-y-0.5 text-xs text-[var(--text-muted)]">
         {slots.map((s, i) => (
           <div key={i} className="flex items-center gap-1.5">
-            <span className="tabular-nums text-white/40">{fmtMin(s.fromMin)}–{fmtMin(s.toMin)}</span>
-            <span className="text-white/30">→</span>
+            <span className="tabular-nums text-[var(--text-soft)]">{fmtMin(s.fromMin)}–{fmtMin(s.toMin)}</span>
+            <span className="text-[var(--text-soft)]">→</span>
             <span className="truncate">{assetName(s.assetId)}</span>
-            {s.label && <span className="text-white/30">· {s.label}</span>}
+            {s.label && <span className="text-[var(--text-soft)]">· {s.label}</span>}
           </div>
         ))}
-        <div className="text-white/30">вне окон → базовый ролик версии</div>
+        <div className="text-[var(--text-soft)]">вне окон → базовый ролик версии</div>
       </div>
     );
   }
@@ -1265,21 +1272,21 @@ function WidgetSummary({ widget, assetName }: { widget: Widget; assetName: (id?:
     const t = widget.temperature;
     const ths = t?.thresholds ?? [];
     return (
-      <div className="mt-1.5 space-y-0.5 text-xs text-white/60">
-        <div className="text-white/30">
+      <div className="mt-1.5 space-y-0.5 text-xs text-[var(--text-muted)]">
+        <div className="text-[var(--text-soft)]">
           город: {t?.citySource === "fixed" ? (t?.fixedCity || "не задан") : "экрана"}
           {t?.staleAfterMin ? ` · устаревает через ${t.staleAfterMin} мин` : ""}
           {t?.hysteresisC ? ` · гистерезис ±${t.hysteresisC}°` : ""}
         </div>
         {[...ths].sort((a, b) => b.atOrAboveC - a.atOrAboveC).map((th, i) => (
           <div key={i} className="flex items-center gap-1.5">
-            <span className="tabular-nums text-white/40">≥ {th.atOrAboveC}°</span>
-            <span className="text-white/30">→</span>
+            <span className="tabular-nums text-[var(--text-soft)]">≥ {th.atOrAboveC}°</span>
+            <span className="text-[var(--text-soft)]">→</span>
             <span className="truncate">{assetName(th.assetId)}</span>
-            {th.label && <span className="text-white/30">· {th.label}</span>}
+            {th.label && <span className="text-[var(--text-soft)]">· {th.label}</span>}
           </div>
         ))}
-        <div className="text-white/30">ниже порогов → базовый ролик версии</div>
+        <div className="text-[var(--text-soft)]">ниже порогов → базовый ролик версии</div>
       </div>
     );
   }
@@ -1331,14 +1338,14 @@ function CampaignDetail({
       onClick={onClose}
     >
       <div
-        className="bg-[#111118] border border-white/10 rounded-lg w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-5 mx-4"
+        className="bg-[#111118] border border-[var(--line)] rounded-lg w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-5 mx-4"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Шапка */}
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold text-base">{campaign.name}</h2>
-            <div className="text-xs text-white/30 mt-0.5 font-mono">{campaign.id}</div>
+            <div className="text-xs text-[var(--text-soft)] mt-0.5 font-mono">{campaign.id}</div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {campaign.status !== "completed" && campaign.status !== "canceled" && (
@@ -1346,8 +1353,8 @@ function CampaignDetail({
                 Изменить
               </button>
             )}
-            <button className="text-white/40 hover:text-white leading-none text-lg" onClick={onClose}>
-              ✕
+            <button className="text-[var(--text-soft)] hover:text-white leading-none text-lg" onClick={onClose}>
+              ×
             </button>
           </div>
         </div>
@@ -1355,29 +1362,29 @@ function CampaignDetail({
         {/* Основные поля */}
         <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
           <div>
-            <div className="text-xs text-white/40 mb-1">Партнёр</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Партнёр</div>
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full shrink-0" style={{ background: partnerColor(campaign.partnerId) }} />
               {campaign.partnerName || campaign.partnerId || "—"}
             </div>
           </div>
           <div>
-            <div className="text-xs text-white/40 mb-1">Статус</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Статус</div>
             <StatusChip status={campaign.status} />
           </div>
           <div>
-            <div className="text-xs text-white/40 mb-1">Период</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Период</div>
             <div>{campaign.startDate} → {campaign.endDate}</div>
           </div>
           <div>
-            <div className="text-xs text-white/40 mb-1">Контракт</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Контракт</div>
             <div>{campaign.contractSlotId || "—"}</div>
           </div>
         </div>
 
         {/* Превью основного ролика */}
-        <div className="border-t border-white/10 pt-4 space-y-3">
-          <div className="text-xs text-white/40">
+        <div className="border-t border-[var(--line)] pt-4 space-y-3">
+          <div className="text-xs text-[var(--text-soft)]">
             Креатив · {CREATIVE_KIND[campaign.creative?.kind ?? ""] ?? campaign.creative?.kind ?? "—"}
           </div>
 
@@ -1403,7 +1410,7 @@ function CampaignDetail({
               <AssetMeta asset={mainAsset} durOverride={campaign.creative?.durSec} />
             </>
           ) : (
-            <div className="h-24 rounded bg-white/5 flex items-center justify-center text-xs text-white/30">
+            <div className="h-24 rounded bg-[var(--surface-muted)] flex items-center justify-center text-xs text-[var(--text-soft)]">
               {campaign.creative?.assetId ? "Загрузка…" : "Файл не выбран"}
             </div>
           )}
@@ -1411,7 +1418,7 @@ function CampaignDetail({
           {/* Оверлей — показываем только если выбран */}
           {(campaign.creative?.overlayAssetId) && (
             <div className="space-y-2">
-              <div className="text-xs text-white/40">Альфа-оверлей</div>
+              <div className="text-xs text-[var(--text-soft)]">Альфа-оверлей</div>
               {overlayAsset ? (
                 <>
                   {overlayAsset.kind === "video" ? (
@@ -1433,7 +1440,7 @@ function CampaignDetail({
                   <AssetMeta asset={overlayAsset} />
                 </>
               ) : (
-                <div className="h-16 rounded bg-white/5 flex items-center justify-center text-xs text-white/30">
+                <div className="h-16 rounded bg-[var(--surface-muted)] flex items-center justify-center text-xs text-[var(--text-soft)]">
                   Загрузка…
                 </div>
               )}
@@ -1442,29 +1449,29 @@ function CampaignDetail({
         </div>
 
         {/* Параметры слота (spec_13 §4) */}
-        <div className="border-t border-white/10 pt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        <div className="border-t border-[var(--line)] pt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
           <div>
-            <div className="text-xs text-white/40 mb-1">Длительность слота</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Длительность слота</div>
             <div>{cr?.durSec && cr.durSec > 0 ? `${cr.durSec} с` : "по длине ролика"}</div>
           </div>
           <div>
-            <div className="text-xs text-white/40 mb-1">Заполнение</div>
+            <div className="text-xs text-[var(--text-soft)] mb-1">Заполнение</div>
             <div>{cr?.fit === "contain" ? "вписать (contain)" : "заполнить (cover)"}</div>
           </div>
         </div>
 
         {/* Версии базового ролика + виджеты (spec_13 §5, spec_14/15) */}
-        <div className="border-t border-white/10 pt-4">
-          <div className="text-xs text-white/40 mb-3">Версии базового ролика ({base.length})</div>
+        <div className="border-t border-[var(--line)] pt-4">
+          <div className="text-xs text-[var(--text-soft)] mb-3">Версии базового ролика ({base.length})</div>
           <div className="space-y-2">
             {base.map((v, i) => (
-              <div key={i} className="rounded bg-white/5 px-2.5 py-2 text-sm">
+              <div key={i} className="rounded bg-[var(--surface-muted)] px-2.5 py-2 text-sm">
                 <div className="flex items-center gap-2">
-                  <span className="text-white/30 text-xs shrink-0">#{i + 1}</span>
+                  <span className="text-[var(--text-soft)] text-xs shrink-0">#{i + 1}</span>
                   <span className="flex-1 truncate" title={assetName(v.assetId)}>{assetName(v.assetId)}</span>
-                  {v.label && <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-white/60 shrink-0">{v.label}</span>}
+                  {v.label && <span className="rounded bg-[var(--surface-soft)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] shrink-0">{v.label}</span>}
                   {v.widget && (
-                    <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] text-sky-200 shrink-0">
+                    <span className="chip shrink-0">
                       {WIDGET_LABEL[v.widget.type] ?? v.widget.type}
                     </span>
                   )}
@@ -1472,34 +1479,34 @@ function CampaignDetail({
                 {v.widget && <WidgetSummary widget={v.widget} assetName={assetName} />}
               </div>
             ))}
-            {base.length === 0 && <div className="text-xs text-white/30">Версии не заданы.</div>}
+            {base.length === 0 && <div className="text-xs text-[var(--text-soft)]">Версии не заданы.</div>}
           </div>
         </div>
 
         {/* Альфа-слои (spec_13 §6) */}
         {alpha.length > 0 && (
-          <div className="border-t border-white/10 pt-4">
-            <div className="text-xs text-white/40 mb-3">Альфа-слои ({alpha.length})</div>
+          <div className="border-t border-[var(--line)] pt-4">
+            <div className="text-xs text-[var(--text-soft)] mb-3">Альфа-слои ({alpha.length})</div>
             <div className="space-y-2">
               {alpha.map((l, i) => (
-                <div key={i} className="rounded bg-white/5 px-2.5 py-2 text-sm">
+                <div key={i} className="rounded bg-[var(--surface-muted)] px-2.5 py-2 text-sm">
                   <div className="flex items-center gap-2">
-                    <span className="text-white/30 text-xs shrink-0">#{i + 1}</span>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-white/60 shrink-0">{PLACEMENT_LABEL[l.placement]}</span>
-                    <span className="text-white/40 text-xs">{l.source === "api" ? "API" : "локальный"}</span>
+                    <span className="text-[var(--text-soft)] text-xs shrink-0">#{i + 1}</span>
+                    <span className="rounded bg-[var(--surface-soft)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] shrink-0">{PLACEMENT_LABEL[l.placement]}</span>
+                    <span className="text-[var(--text-soft)] text-xs">{l.source === "api" ? "API" : "локальный"}</span>
                     {l.placement === "regions" && (l.regions?.length ?? 0) > 0 && (
-                      <span className="text-white/30 text-xs">· {l.regions?.length} обл.</span>
+                      <span className="text-[var(--text-soft)] text-xs">· {l.regions?.length} обл.</span>
                     )}
                   </div>
                   {l.source === "api" ? (
-                    <div className="mt-1 text-xs text-white/50 truncate" title={l.apiUrl}>{l.apiUrl || "URL не задан"}</div>
+                    <div className="mt-1 text-xs text-[var(--text-muted)] truncate" title={l.apiUrl}>{l.apiUrl || "URL не задан"}</div>
                   ) : (
-                    <div className="mt-1 space-y-0.5 text-xs text-white/60">
+                    <div className="mt-1 space-y-0.5 text-xs text-[var(--text-muted)]">
                       {(l.versions ?? []).map((v, j) => (
                         <div key={j} className="flex items-center gap-1.5">
-                          <span className="text-white/30">v{j + 1}</span>
+                          <span className="text-[var(--text-soft)]">v{j + 1}</span>
                           <span className="truncate">{assetName(v.assetId)}</span>
-                          {v.label && <span className="text-white/30">· {v.label}</span>}
+                          {v.label && <span className="text-[var(--text-soft)]">· {v.label}</span>}
                         </div>
                       ))}
                     </div>
@@ -1511,20 +1518,20 @@ function CampaignDetail({
         )}
 
         {/* Экраны */}
-        <div className="border-t border-white/10 pt-4">
-          <div className="text-xs text-white/40 mb-3">Экраны ({screens.length})</div>
+        <div className="border-t border-[var(--line)] pt-4">
+          <div className="text-xs text-[var(--text-soft)] mb-3">Экраны ({screens.length})</div>
           <div className="space-y-1">
             {screens.map((pid) => {
               const slotCount = campaign.targets.filter((t) => t.playerId === pid).length;
               return (
-                <div key={pid} className="flex items-center gap-2 bg-white/5 rounded px-2.5 py-1.5 text-sm">
+                <div key={pid} className="flex items-center gap-2 bg-[var(--surface-muted)] rounded px-2.5 py-1.5 text-sm">
                   <span className="flex-1 truncate">{playerMap[pid] ?? pid}</span>
-                  <span className="text-white/30 text-xs shrink-0">{slotCount} бр.</span>
+                  <span className="text-[var(--text-soft)] text-xs shrink-0">{slotCount} бр.</span>
                 </div>
               );
             })}
             {screens.length === 0 && (
-              <div className="text-xs text-white/30">Экраны не назначены.</div>
+              <div className="text-xs text-[var(--text-soft)]">Экраны не назначены.</div>
             )}
           </div>
         </div>
@@ -1536,25 +1543,25 @@ function CampaignDetail({
 function AssetMeta({ asset, durOverride }: { asset: Asset; durOverride?: number }) {
   const dur = durOverride || asset.durSec;
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-white/50">
-      <div className="col-span-2 truncate font-medium text-white/70" title={asset.name}>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-[var(--text-muted)]">
+      <div className="col-span-2 truncate font-medium text-[var(--text)]" title={asset.name}>
         {asset.name}
       </div>
-      <dt className="text-white/30">Тип</dt>
+      <dt className="text-[var(--text-soft)]">Тип</dt>
       <dd>{asset.kind}</dd>
       {dur > 0 && (
         <>
-          <dt className="text-white/30">Длительность</dt>
+          <dt className="text-[var(--text-soft)]">Длительность</dt>
           <dd>{dur} с</dd>
         </>
       )}
       {asset.width > 0 && (
         <>
-          <dt className="text-white/30">Разрешение</dt>
+          <dt className="text-[var(--text-soft)]">Разрешение</dt>
           <dd>{asset.width}×{asset.height}</dd>
         </>
       )}
-      <dt className="text-white/30">Размер</dt>
+      <dt className="text-[var(--text-soft)]">Размер</dt>
       <dd>{(asset.size / 1024 / 1024).toFixed(1)} МБ</dd>
     </dl>
   );
@@ -1585,13 +1592,13 @@ function SlotPlanner({
   onPickAll: (playerId: string, pos: number) => void;
 }) {
   return (
-    <section className="rounded border border-white/10 p-4 space-y-5">
+    <section className="rounded border border-[var(--line)] p-4 space-y-5">
       <div className="flex items-center gap-3">
-        <h2 className="text-sm font-semibold text-white/70">Планирование слотов</h2>
-        <span className="text-[11px] text-white/30">
+        <h2 className="text-sm font-semibold text-[var(--text)]">Планирование слотов</h2>
+        <span className="text-[11px] text-[var(--text-soft)]">
           клик по дню — позиция на этот день · клик в сводной строке — на весь период
         </span>
-        {longPeriod && <span className="text-[11px] text-amber-400/80">период длинный — календарь показывает первые {MAX_CAL_DAYS} дней</span>}
+        {longPeriod && <span className="text-[11px] text-[var(--warning)]">период длинный — календарь показывает первые {MAX_CAL_DAYS} дней</span>}
       </div>
 
       {players.map((p) => {
@@ -1624,31 +1631,31 @@ function SlotPlanner({
                   const conflictDays = days.filter(
                     (d) => picks[pickKey(p.id, d)] === pos && byDay.get(d)?.has(pos),
                   ).length;
-                  let cls = "bg-white/5 hover:bg-sky-500/40 text-white/40";
+                  let cls = "slot-free";
                   let title = `#${pos}: свободен весь период`;
                   if (conflictDays > 0) {
-                    cls = "bg-rose-500 text-white ring-1 ring-rose-300";
+                    cls = "slot-conflict";
                     title = `#${pos}: выбран, но занят в ${conflictDays} дн. — переставьте в календаре`;
                   } else if (chosenDays === days.length && days.length > 0) {
-                    cls = "bg-emerald-500 text-white";
+                    cls = "slot-chosen";
                     title = `#${pos}: выбран на все дни`;
                   } else if (chosenDays > 0) {
-                    cls = "bg-emerald-500/50 text-white";
+                    cls = "slot-chosen-part";
                     title = `#${pos}: выбран на ${chosenDays} из ${days.length} дн.`;
                   } else if (busy === days.length && days.length > 0) {
-                    cls = "bg-rose-400/40 text-rose-200/80";
+                    cls = "slot-busy";
                     title = `#${pos}: занят весь период`;
                   } else if (busy > 0) {
-                    cls = "bg-rose-400/20 text-rose-200/60";
+                    cls = "slot-busy-part";
                     title = `#${pos}: занят в ${busy} из ${days.length} дн.`;
                   } else if (mode === "auto" && [...autoByDay.values()].includes(pos)) {
-                    cls = "bg-sky-500/60 text-white";
+                    cls = "slot-auto";
                     title = `#${pos}: авто-назначение`;
                   }
                   return (
                     <button
                       key={pos}
-                      className={`w-6 h-6 rounded-sm text-[10px] tabular-nums leading-none ${cls}`}
+                      className={`slot ${cls}`}
                       title={title}
                       onClick={() => onPickAll(p.id, pos)}
                     >
@@ -1657,14 +1664,14 @@ function SlotPlanner({
                   );
                 })}
               </div>
-              <span className={`text-xs ${(plan?.free ?? adSlots) > 0 ? "text-white/40" : "text-rose-300"}`}>
+              <span className={`text-xs ${(plan?.free ?? adSlots) > 0 ? "text-[var(--text-soft)]" : "text-[var(--danger)]"}`}>
                 мин. свободно {plan?.free ?? "…"}
               </span>
               {plan && <PlanBadge plan={plan} />}
             </div>
 
             {/* Посуточный календарь: строки — дни (недели разделены), колонки — позиции. */}
-            <div className="max-h-72 overflow-y-auto rounded border border-white/5 w-fit">
+            <div className="max-h-72 overflow-y-auto rounded border border-[var(--line-soft)] w-fit">
               {days.map((d) => {
                 const dayOcc = byDay.get(d);
                 const chosen = picks[pickKey(p.id, d)];
@@ -1673,9 +1680,9 @@ function SlotPlanner({
                 return (
                   <div
                     key={d}
-                    className={`flex items-center gap-2 px-2 py-0.5 ${weekday(d) === "пн" ? "border-t-2 border-white/15" : "border-t border-white/5"} first:border-t-0`}
+                    className={`flex items-center gap-2 px-2 py-0.5 ${weekday(d) === "пн" ? "border-t-2 border-[var(--line-strong)]" : "border-t border-[var(--line-soft)]"} first:border-t-0`}
                   >
-                    <span className={`text-[11px] w-14 tabular-nums ${uncovered ? "text-amber-400" : "text-white/40"}`} title={uncovered ? "нет позиции на этот день" : ""}>
+                    <span className={`text-[11px] w-14 tabular-nums ${uncovered ? "text-[var(--warning)]" : "text-[var(--text-soft)]"}`} title={uncovered ? "нет позиции на этот день" : ""}>
                       {weekday(d)} {fmtDay(d)}
                     </span>
                     <div className="flex gap-0.5">
@@ -1683,25 +1690,25 @@ function SlotPlanner({
                         const pos = i + 1;
                         const b = dayOcc?.get(pos);
                         const isChosen = chosen === pos;
-                        let cls = "bg-white/5 hover:bg-sky-500/40 text-white/30";
+                        let cls = "slot-free";
                         let title = `#${pos} свободен ${fmtDay(d)}`;
                         if (b && isChosen) {
-                          cls = "bg-rose-500 text-white ring-1 ring-rose-300";
+                          cls = "slot-conflict";
                           title = `#${pos} выбран, но занят: ${b.partnerName || b.partnerId} — переставьте`;
                         } else if (b) {
-                          cls = "bg-rose-400/30 text-rose-200/60 cursor-not-allowed";
+                          cls = "slot-busy";
                           title = `#${pos} занят: ${b.partnerName || b.partnerId}`;
                         } else if (isChosen) {
-                          cls = "bg-emerald-500 text-white";
+                          cls = "slot-chosen";
                           title = `#${pos} выбран на ${fmtDay(d)}`;
                         } else if (mode === "auto" && autoPos === pos) {
-                          cls = "bg-sky-500/60 text-white";
+                          cls = "slot-auto";
                           title = `#${pos} — авто на ${fmtDay(d)} (клик = вручную)`;
                         }
                         return (
                           <button
                             key={pos}
-                            className={`w-5 h-5 rounded-sm text-[9px] tabular-nums leading-none ${cls}`}
+                            className={`slot slot-sm ${cls}`}
                             title={title}
                             disabled={!!b && !isChosen}
                             onClick={() => onPickDay(p.id, d, pos)}
@@ -1726,7 +1733,7 @@ function PlanBadge({ plan }: { plan: ValidateReport["players"][number] }) {
   if (plan.ok) {
     const uniq = [...new Set(plan.assigned.map((a) => a.slotPos))].sort((a, b) => a - b);
     const label = uniq.length === 1 ? `→ #${uniq[0]}` : `→ по дням (#${uniq.join(", #")})`;
-    return <span className="px-1.5 py-0.5 rounded text-[11px] bg-emerald-500/20 text-emerald-300">{label}</span>;
+    return <span className="status status-online">{label}</span>;
   }
   const c = plan.conflicts[0];
   let why = "нет места";
@@ -1739,8 +1746,8 @@ function PlanBadge({ plan }: { plan: ValidateReport["players"][number] }) {
   }
   const extra = plan.conflicts.length > 1 ? ` (+${plan.conflicts.length - 1})` : "";
   return (
-    <span className="px-1.5 py-0.5 rounded text-[11px] bg-rose-500/20 text-rose-300" title={why}>
-      ✕ {why}
+    <span className="px-1.5 py-0.5 rounded text-[11px] bg-[var(--danger-soft)] text-[var(--danger)]" title={why}>
+      × {why}
       {extra}
     </span>
   );
@@ -1764,15 +1771,17 @@ function OccupancyGrid({ players, campaigns }: { players: Player[]; campaigns: C
 
   return (
     <section>
-      <div className="flex items-center gap-3 mb-3">
-        <h2 className="text-sm font-semibold text-white/70">Занятость слотов</h2>
-        <input className="input w-40" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      <div className="marker">
+        Занятость слотов<span className="marker-ord">02</span>
       </div>
-      <div className="overflow-x-auto rounded border border-white/10">
+      <div className="mb-4">
+        <input className="input w-44" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      <div className="overflow-x-auto rounded border border-[var(--line)]">
         <table className="text-xs border-collapse">
           <thead>
-            <tr className="text-white/40">
-              <th className="px-2 py-1 text-left sticky left-0 bg-[#0b0d10]">Экран</th>
+            <tr className="text-[var(--text-soft)]">
+              <th className="px-2 py-1 text-left sticky left-0 bg-[var(--canvas)]">Экран</th>
               {Array.from({ length: maxSlots }, (_, i) => (
                 <th key={i} className="px-1 py-1 w-7 text-center">
                   {i + 1}
@@ -1782,15 +1791,15 @@ function OccupancyGrid({ players, campaigns }: { players: Player[]; campaigns: C
           </thead>
           <tbody>
             {players.map((p) => (
-              <tr key={p.id} className="border-t border-white/5">
-                <td className="px-2 py-1 whitespace-nowrap sticky left-0 bg-[#0b0d10]">{p.name}</td>
+              <tr key={p.id} className="border-t border-[var(--line-soft)]">
+                <td className="px-2 py-1 whitespace-nowrap sticky left-0 bg-[var(--canvas)]">{p.name}</td>
                 {Array.from({ length: maxSlots }, (_, i) => {
                   const c = occ[p.id]?.[i + 1];
                   return (
                     <td
                       key={i}
                       title={c ? `${c.partnerName || c.partnerId}: ${c.name}` : ""}
-                      className="w-7 h-6 text-center border-l border-white/5"
+                      className="w-7 h-6 text-center border-l border-[var(--line-soft)]"
                       style={c ? { background: partnerColor(c.partnerId) } : undefined}
                     />
                   );
@@ -1799,7 +1808,7 @@ function OccupancyGrid({ players, campaigns }: { players: Player[]; campaigns: C
             ))}
             {players.length === 0 && (
               <tr>
-                <td className="px-2 py-4 text-white/30">Нет экранов.</td>
+                <td className="px-2 py-4 text-[var(--text-soft)]">Нет экранов.</td>
               </tr>
             )}
           </tbody>

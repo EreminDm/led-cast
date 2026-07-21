@@ -51,26 +51,27 @@ export function Sync({ players }: { players: Player[] }) {
 
   return (
     <section>
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-semibold text-white/70">Раздача и рантайм парка ({players.length})</h2>
-        <button className="btn-sky" disabled={busy === "*"} onClick={syncAll}>
+      <div className="marker">
+        Раздача и рантайм парка · {String(players.length).padStart(2, "0")}
+        <span className="marker-ord">01</span>
+        <button className="btn-sky btn-lg marker-action" disabled={busy === "*"} onClick={syncAll}>
           {busy === "*" ? "Раздаю…" : "Раздать push-парк"}
         </button>
       </div>
-      {err && <div className="mb-3 text-xs text-rose-400 break-all">{err}</div>}
-      <p className="mb-2 text-[11px] text-white/30">Клик по строке экрана — плейлист на неделю и статусы загрузки слотов.</p>
-      <div className="overflow-x-auto rounded border border-white/10">
-        <table className="w-full text-sm">
-          <thead className="bg-white/5 text-white/50 text-xs">
+      {err && <div className="alert mb-4">{err}</div>}
+      <p className="lede mb-4">Клик по строке экрана — плейлист на неделю и статусы загрузки слотов.</p>
+      <div className="table-box">
+        <table className="data">
+          <thead>
             <tr>
-              <th className="text-left px-3 py-2">Экран</th>
-              <th className="text-left px-3 py-2">Режим</th>
-              <th className="text-left px-3 py-2">Статус</th>
-              <th className="text-left px-3 py-2">Играет</th>
-              <th className="text-left px-3 py-2">Загрузка</th>
-              <th className="text-left px-3 py-2">Ревизия</th>
-              <th className="text-left px-3 py-2">Обновлён</th>
-              <th className="px-3 py-2"></th>
+              <th>Экран</th>
+              <th>Режим</th>
+              <th>Статус</th>
+              <th>Играет</th>
+              <th>Загрузка</th>
+              <th>Ревизия</th>
+              <th>Обновлён</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -81,36 +82,34 @@ export function Sync({ players }: { players: Player[] }) {
               return (
                 <tr
                   key={p.id}
-                  className="border-t border-white/5 cursor-pointer hover:bg-white/[0.03]"
+                  className="cursor-pointer"
                   onClick={() => setModal(p.id)}
                   title="Открыть план и статусы загрузки"
                 >
-                  <td className="px-3 py-2">
-                    <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-white/40">{p.id}</div>
+                  <td>
+                    <div className="cell-name">{p.name}</div>
+                    <div className="cell-sub">{p.id}</div>
                   </td>
-                  <td className="px-3 py-2">
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${pull ? "bg-violet-500/20 text-violet-300" : "bg-sky-500/20 text-sky-300"}`}>
-                      {pull ? "pull" : "push"}
-                    </span>
+                  <td>
+                    <span className="chip">{pull ? "pull" : "push"}</span>
                   </td>
-                  <td className="px-3 py-2">
+                  <td>
                     {pull ? <OnlineBadge rt={rt} /> : <SyncBadge status={st?.status ?? "pending"} />}
-                    {!pull && st?.reason && <div className="text-[11px] text-rose-300/80 max-w-xs break-words">{st.reason}</div>}
+                    {!pull && st?.reason && <div className="cell-sub max-w-xs break-words text-[var(--danger)]">{st.reason}</div>}
                   </td>
-                  <td className="px-3 py-2 text-xs text-white/70">
-                    {pull ? <PlayingCell rt={rt} /> : <span className="text-white/60">{st?.day || "—"} · {st?.items ?? 0} сл.</span>}
+                  <td className="text-xs text-[var(--text-muted)]">
+                    {pull ? <PlayingCell rt={rt} /> : <span>{st?.day || "—"} · {st?.items ?? 0} сл.</span>}
                   </td>
-                  <td className="px-3 py-2">{pull ? <MediaCell rt={rt} /> : <span className="text-white/30">—</span>}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-white/50">
+                  <td>{pull ? <MediaCell rt={rt} /> : <span className="text-[var(--text-soft)]">—</span>}</td>
+                  <td className="font-mono text-[11px] text-[var(--text-muted)]">
                     {pull ? (rt?.appliedRevision ? rt.appliedRevision.slice(0, 8) : "—") : "—"}
                   </td>
-                  <td className="px-3 py-2 text-[11px] text-white/30">
+                  <td className="font-mono text-[11px] text-[var(--text-soft)]">
                     {pull ? (rt ? `${fmtAge(rt.ageSec)} назад` : "нет репортов") : st?.updatedAt ? new Date(st.updatedAt).toLocaleString() : "—"}
                   </td>
-                  <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                  <td className="text-right" onClick={(e) => e.stopPropagation()}>
                     {pull ? (
-                      <span className="text-[11px] text-white/30">сам тянет</span>
+                      <span className="text-[11px] text-[var(--text-soft)]">сам тянет</span>
                     ) : (
                       <button className="btn-ghost" disabled={busy === p.id} onClick={() => syncOne(p.id)}>
                         {busy === p.id ? "…" : "Раздать"}
@@ -122,7 +121,7 @@ export function Sync({ players }: { players: Player[] }) {
             })}
             {players.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-white/30">
+                <td colSpan={8} className="px-3 py-6 text-center text-[var(--text-soft)]">
                   Нет экранов — добавьте на вкладке «Экраны».
                 </td>
               </tr>
@@ -137,23 +136,25 @@ export function Sync({ players }: { players: Player[] }) {
 }
 
 function OnlineBadge({ rt }: { rt?: RuntimeView }) {
-  if (!rt) return <span className="px-2 py-0.5 rounded text-[11px] bg-white/10 text-white/40">—</span>;
+  // Нет репортов — это «не знаем», а не «офлайн»: полый маркер и слово.
+  if (!rt) return <span className="status status-unknown">неизвестен</span>;
+  // Погасший экран серым, не красным: состояние, а не поломка (DEBTS 4).
   return (
-    <span className={`px-2 py-0.5 rounded text-[11px] ${rt.online ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}`}>
+    <span className={`status ${rt.online ? "status-online" : "status-offline"}`}>
       {rt.online ? "online" : "offline"}
     </span>
   );
 }
 
 function PlayingCell({ rt }: { rt?: RuntimeView }) {
-  if (!rt || !rt.playingDate) return <span className="text-white/30">—</span>;
+  if (!rt || !rt.playingDate) return <span className="text-[var(--text-soft)]">—</span>;
   return (
     <div>
       <div className="flex items-center gap-1.5">
-        <span className={`inline-block w-1.5 h-1.5 rounded-full ${rt.playingActive ? "bg-emerald-400" : "bg-white/25"}`} />
-        <span className="text-white/80">{rt.playingDate}</span>
+        <span className={`inline-block h-2 w-2 ${rt.playingActive ? "bg-[var(--success)]" : "bg-[var(--offline)]"}`} />
+        <span className="text-[var(--text)]">{rt.playingDate}</span>
       </div>
-      <div className="text-[11px] text-white/40">
+      <div className="text-[11px] text-[var(--text-soft)]">
         {rt.playingPlaylist || "—"} · {rt.playingItems} сл.{rt.playingActive ? "" : " (не играет)"}
       </div>
     </div>
@@ -162,31 +163,33 @@ function PlayingCell({ rt }: { rt?: RuntimeView }) {
 
 // MediaCell — байтовый прогресс загрузки медиа окна (spec_11): столбец «Загрузка».
 function MediaCell({ rt }: { rt?: RuntimeView }) {
-  if (!rt || rt.mediaTotal === 0) return <span className="text-white/30">—</span>;
+  if (!rt || rt.mediaTotal === 0) return <span className="text-[var(--text-soft)]">—</span>;
   const pct = rt.downloadPercent ?? rt.mediaPercent;
   const full = rt.mediaReady >= rt.mediaTotal;
   return (
     <div className="min-w-[7rem]" title={`${fmtBytes(rt.mediaBytesReady)} из ${fmtBytes(rt.mediaBytesTotal)} · ${rt.mediaReady}/${rt.mediaTotal} файлов`}>
       <div className="flex items-center justify-between text-[11px]">
-        <span className={full ? "text-emerald-300" : "text-amber-300"}>{Math.round(pct)}%</span>
-        <span className="text-white/30">{rt.mediaReady}/{rt.mediaTotal}</span>
+        <span className={full ? "text-[var(--success)]" : "text-[var(--warning)]"}>{Math.round(pct)}%</span>
+        <span className="text-[var(--text-soft)]">{rt.mediaReady}/{rt.mediaTotal}</span>
       </div>
-      <div className="h-1 rounded bg-white/10 mt-1 overflow-hidden">
-        <div className={`h-full ${full ? "bg-emerald-400" : "bg-amber-400"}`} style={{ width: `${pct}%` }} />
+      <div className="h-1 rounded bg-[var(--surface-soft)] mt-1 overflow-hidden">
+        <div className={`h-full ${full ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
 export function SyncBadge({ status }: { status: SyncStatus }) {
+  // Янтарь для `syncing`, не голубой: зелёный означал бы «готово», а красный
+  // тратил бы тревогу на каждую строку идущей раздачи (DEBTS 4).
   const map: Record<SyncStatus, string> = {
-    synced: "bg-emerald-500/20 text-emerald-300",
-    syncing: "bg-sky-500/20 text-sky-300",
-    failed: "bg-rose-500/20 text-rose-300",
-    pending: "bg-white/10 text-white/40",
-    skipped: "bg-white/10 text-white/40",
+    synced: "status-online",
+    syncing: "status-progress",
+    failed: "status-failed",
+    pending: "status-unknown",
+    skipped: "status-unknown",
   };
-  return <span className={`px-2 py-0.5 rounded text-[11px] ${map[status]}`}>{status}</span>;
+  return <span className={`status ${map[status]}`}>{status}</span>;
 }
 
 // PlayerCalendarModal (spec_11 §6) — недельный план экрана + статусы загрузки слотов,
@@ -217,21 +220,21 @@ function PlayerCalendarModal({ playerId, onClose }: { playerId: string; onClose:
   }, [playerId]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-lg border border-white/10 bg-neutral-900 p-5" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.6)] p-4" onClick={onClose}>
+      <div className="w-full max-w-5xl max-h-[88vh] overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold">
-            Загрузка экрана <span className="font-mono text-violet-300">{playerId}</span>
+            Загрузка экрана <span className="font-mono text-[var(--text-muted)]">{playerId}</span>
           </h3>
           <button className="btn-ghost" onClick={onClose}>
-            ✕
+            ×
           </button>
         </div>
-        {err && <div className="mb-3 text-xs text-rose-400 break-all">{err}</div>}
-        {!cal && !err && <div className="text-xs text-white/40">Загрузка…</div>}
+        {err && <div className="mb-3 text-xs text-[var(--danger)] break-all">{err}</div>}
+        {!cal && !err && <div className="text-xs text-[var(--text-soft)]">Загрузка…</div>}
         {cal && <CalHeader cal={cal} />}
         {cal && !cal.reported && (
-          <p className="mb-3 text-xs text-amber-300/80">
+          <p className="mb-3 text-xs text-[var(--warning)]">
             Плеер ещё не присылал отчётов — статусы слотов неизвестны (план показан из hub).
           </p>
         )}
@@ -252,20 +255,20 @@ function CalHeader({ cal }: { cal: PlayerCalendar }) {
   const full = m.total > 0 && m.ready >= m.total;
   return (
     <div className="mb-3 flex flex-wrap items-center gap-3 text-xs">
-      <span className={`px-2 py-0.5 rounded ${cal.online ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}`}>
+      <span className={`px-2 py-0.5 rounded ${cal.online ? "bg-[var(--success-soft)] text-[var(--success)]" : "bg-[var(--danger-soft)] text-[var(--danger)]"}`}>
         {cal.online ? "online" : "offline"}
       </span>
-      {cal.reported && <span className="text-white/40">репорт {fmtAge(cal.ageSec)} назад</span>}
-      {cal.timezone && <span className="text-white/30">{cal.timezone}</span>}
-      {cal.planStale && <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">экран на старом плане</span>}
+      {cal.reported && <span className="text-[var(--text-soft)]">репорт {fmtAge(cal.ageSec)} назад</span>}
+      {cal.timezone && <span className="text-[var(--text-soft)]">{cal.timezone}</span>}
+      {cal.planStale && <span className="px-2 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)]">экран на старом плане</span>}
       {m.total > 0 && (
         <div className="flex items-center gap-2 ml-auto">
-          <span className={full ? "text-emerald-300" : "text-amber-300"}>{m.ready}/{m.total} файлов</span>
-          <div className="w-28 h-1.5 rounded bg-white/10 overflow-hidden">
-            <div className={`h-full ${full ? "bg-emerald-400" : "bg-amber-400"}`} style={{ width: `${m.percent}%` }} />
+          <span className={full ? "text-[var(--success)]" : "text-[var(--warning)]"}>{m.ready}/{m.total} файлов</span>
+          <div className="w-28 h-1.5 rounded bg-[var(--surface-soft)] overflow-hidden">
+            <div className={`h-full ${full ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`} style={{ width: `${m.percent}%` }} />
           </div>
-          <span className="text-white/50 tabular-nums">{Math.round(m.percent)}%</span>
-          <span className="text-white/30">
+          <span className="text-[var(--text-muted)] tabular-nums">{Math.round(m.percent)}%</span>
+          <span className="text-[var(--text-soft)]">
             {fmtBytes(m.bytesReady)} / {fmtBytes(m.bytesTotal)}
           </span>
         </div>
@@ -276,19 +279,21 @@ function CalHeader({ cal }: { cal: PlayerCalendar }) {
 
 const WEEKDAY = new Intl.DateTimeFormat("ru-RU", { weekday: "short" });
 const DAYNUM = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
-const KIND_ICON: Record<string, string> = { video: "🎬", image: "🖼", widget: "🧩" };
+// Метки типа вместо эмодзи: эмодзи рисуются системным шрифтом и рвут моно-сетку
+// (DEBTS 4). Три буквы читаются и печатаются одинаково везде.
+const KIND_ICON: Record<string, string> = { video: "VID", image: "IMG", widget: "WGT" };
 
 function CalDayCard({ day }: { day: CalDay }) {
   const dt = new Date(day.date + "T00:00:00");
   const cap = day.capacity || day.filled;
   return (
-    <div className={`rounded-lg border p-2.5 ${day.isToday ? "border-sky-400/50 bg-sky-500/5" : "border-white/10 bg-white/[0.03]"}`}>
+    <div className={`rounded-lg border p-2.5 ${day.isToday ? "border-[var(--primary-border)] bg-[var(--primary-soft)]" : "border-[var(--line)] bg-[var(--row-hover)]"}`}>
       <div className="flex items-center justify-between mb-2">
         <div className="text-sm font-medium capitalize">
-          {WEEKDAY.format(dt)} <span className="text-white/40">{DAYNUM.format(dt)}</span>
-          {day.isToday && <span className="ml-1 text-[10px] text-sky-300">сегодня</span>}
+          {WEEKDAY.format(dt)} <span className="text-[var(--text-soft)]">{DAYNUM.format(dt)}</span>
+          {day.isToday && <span className="ml-1 text-[10px] text-[var(--primary)]">сегодня</span>}
         </div>
-        <span className="text-[11px] text-white/50 tabular-nums">занято {day.filled}/{cap}</span>
+        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">занято {day.filled}/{cap}</span>
       </div>
       <div className="space-y-1 max-h-72 overflow-y-auto pr-0.5">
         {day.slots.map((s) => (
@@ -302,25 +307,25 @@ function CalDayCard({ day }: { day: CalDay }) {
 function CalSlotRow({ slot }: { slot: CalSlot }) {
   if (slot.state === "free")
     return (
-      <div className="flex items-center gap-2 rounded border border-dashed border-white/10 px-2 py-1 text-[11px] text-white/25">
-        <span className="w-5 tabular-nums text-white/20">{slot.pos}</span> свободно
+      <div className="flex items-center gap-2 rounded border border-dashed border-[var(--line)] px-2 py-1 text-[11px] text-[var(--text-soft)]">
+        <span className="w-5 tabular-nums text-[var(--text-soft)]">{slot.pos}</span> свободно
       </div>
     );
   const c = slot.content;
   return (
-    <div className="rounded border border-white/10 bg-white/[0.04] px-2 py-1">
+    <div className="rounded border border-[var(--line)] bg-white/[0.04] px-2 py-1">
       <div className="flex items-center gap-2 text-[11px]">
-        <span className="w-5 tabular-nums text-white/40">{slot.pos}</span>
+        <span className="w-5 tabular-nums text-[var(--text-soft)]">{slot.pos}</span>
         <span>{KIND_ICON[c?.kind ?? ""] ?? "📄"}</span>
         <span className="flex-1 truncate" title={c?.name}>
           {c?.name || c?.assetSha?.slice(0, 8)}
         </span>
-        <span className="text-white/30">{fmtDur(c?.durSec ?? 0)}</span>
+        <span className="text-[var(--text-soft)]">{fmtDur(c?.durSec ?? 0)}</span>
       </div>
       <div className="flex items-center gap-2 mt-1">
         <CalSlotBadge slot={slot} />
-        {c?.hasOverlay && <span className="text-[10px] text-violet-300/70">+оверлей</span>}
-        {c?.partnerId && <span className="ml-auto text-[10px] text-white/30 truncate">{c.partnerId}</span>}
+        {c?.hasOverlay && <span className="text-[10px] text-[var(--text-muted)]/70">+оверлей</span>}
+        {c?.partnerId && <span className="ml-auto text-[10px] text-[var(--text-soft)] truncate">{c.partnerId}</span>}
       </div>
     </div>
   );
@@ -329,22 +334,22 @@ function CalSlotRow({ slot }: { slot: CalSlot }) {
 function CalSlotBadge({ slot }: { slot: CalSlot }) {
   switch (slot.state) {
     case "ready":
-      return <span className="text-[10px] text-emerald-300">готов</span>;
+      return <span className="text-[10px] text-[var(--success)]">готов</span>;
     case "verifying":
-      return <span className="text-[10px] text-amber-300">обработка…</span>;
+      return <span className="text-[10px] text-[var(--warning)]">обработка…</span>;
     case "pending":
-      return <span className="text-[10px] text-white/40">в очереди</span>;
+      return <span className="text-[10px] text-[var(--text-soft)]">в очереди</span>;
     case "failed":
-      return <span className="text-[10px] text-rose-300">ошибка</span>;
+      return <span className="text-[10px] text-[var(--danger)]">ошибка</span>;
     case "unknown":
-      return <span className="text-[10px] text-white/30">нет данных</span>;
+      return <span className="text-[10px] text-[var(--text-soft)]">нет данных</span>;
     case "downloading":
       return (
         <div className="flex items-center gap-1.5 flex-1">
-          <div className="flex-1 h-1 rounded bg-white/10 overflow-hidden">
-            <div className="h-full bg-amber-400 transition-all" style={{ width: `${slot.percent ?? 0}%` }} />
+          <div className="flex-1 h-1 rounded bg-[var(--surface-soft)] overflow-hidden">
+            <div className="h-full bg-[var(--warning)] transition-all" style={{ width: `${slot.percent ?? 0}%` }} />
           </div>
-          <span className="text-[10px] text-amber-300 tabular-nums">{Math.round(slot.percent ?? 0)}%</span>
+          <span className="text-[10px] text-[var(--warning)] tabular-nums">{Math.round(slot.percent ?? 0)}%</span>
         </div>
       );
     default:

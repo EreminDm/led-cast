@@ -98,21 +98,23 @@ export function Settings() {
   }
 
   return (
-    <section className="max-w-2xl">
-      <h2 className="text-sm font-semibold text-white/70 mb-3">Настройки времени (spec_7.1)</h2>
+    <section className="max-w-[680px]">
+      <div className="marker">
+        Часы хаба<span className="marker-ord">01</span>
+      </div>
 
       {/* Живые часы hub */}
-      <div className="rounded border border-white/10 bg-white/5 p-4 mb-4">
-        <div className="text-xs text-white/40 mb-1">Время hub (источник истины для парка)</div>
-        <div className="text-2xl font-semibold tabular-nums">
+      <div className="panel panel-accent mb-8">
+        <div className="label">Время hub · источник истины для парка</div>
+        <div className="metric">
           {time ? new Date(time.now).toLocaleTimeString() : "—"}
         </div>
-        <div className="text-xs text-white/50 mt-1">
+        <div className="hint">
           {time ? (
             <>
               {time.date} · {time.tz}
               {time.offsetSec !== 0 && (
-                <span className="text-amber-300"> · сдвиг {time.offsetSec >= 0 ? "+" : ""}{time.offsetSec} с</span>
+                <span className="text-[var(--warning)]"> · сдвиг {time.offsetSec >= 0 ? "+" : ""}{time.offsetSec} с</span>
               )}
             </>
           ) : (
@@ -122,11 +124,14 @@ export function Settings() {
       </div>
 
       {/* Форма настроек */}
-      <div className="rounded border border-white/10 p-4 space-y-4">
-        <label className="block">
-          <span className="text-xs text-white/50">Таймзона парка (IANA)</span>
+      <div className="">
+        <div className="marker">
+          Время<span className="marker-ord">02</span>
+        </div>
+        <label className="block mb-5">
+          <span className="label">Таймзона парка (IANA)</span>
           <input
-            className="mt-1 w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm"
+            className="input font-mono"
             list="tz-list"
             value={tz}
             onChange={(e) => setTz(e.target.value)}
@@ -139,65 +144,67 @@ export function Settings() {
           </datalist>
         </label>
 
-        <label className="block">
-          <span className="text-xs text-white/50">Коррекция часов (секунды, знаковая)</span>
+        <label className="block mb-5">
+          <span className="label">Коррекция часов (секунды, знаковая)</span>
           <input
             type="number"
-            className="mt-1 w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm tabular-nums"
+            className="input font-mono tabular-nums"
             value={offsetSec}
             onChange={(e) => setOffsetSec(Math.trunc(Number(e.target.value) || 0))}
           />
-          <span className="text-[11px] text-white/30">
+          <span className="hint block">
             Сдвиг системных часов hub. Для теста ролловера/расхождения часов машины.
           </span>
         </label>
 
-        <label className="block">
-          <span className="text-xs text-white/50">…или поставить часы hub на время</span>
+        <label className="block mb-8">
+          <span className="label">…или поставить часы hub на время</span>
           <input
             type="time"
-            className="mt-1 bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm"
+            className="input font-mono w-40"
             onChange={(e) => pinToLocalTime(e.target.value)}
           />
-          <span className="text-[11px] text-white/30 ml-2">пересчитает коррекцию в секундах</span>
+          <span className="hint block">пересчитает коррекцию в секундах</span>
         </label>
 
-        <div className="border-t border-white/10 pt-4">
-          <div className="text-xs font-semibold text-white/50 mb-3">Pull-раздача (spec_7.2)</div>
+        <div className="">
+          <div className="marker">
+            Pull-раздача<span className="marker-ord">03</span>
+          </div>
 
-          <label className="block mb-3">
-            <span className="text-xs text-white/50">Публичный URL hub</span>
+          <label className="block mb-5">
+            <span className="label">Публичный URL hub</span>
             <input
-              className="mt-1 w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm font-mono"
+              className="input font-mono"
               value={publicBaseUrl}
               onChange={(e) => setPublicBaseUrl(e.target.value)}
               placeholder="https://hub.example.com"
             />
-            <span className="text-[11px] text-white/30">
+            <span className="hint block">
               Абсолютные ссылки на медиа в манифесте плана. Пусто — плеер резолвит путь сам.
             </span>
           </label>
 
           <label className="block">
-            <span className="text-xs text-white/50">Горизонт плана (дней, включая сегодня)</span>
+            <span className="label">Горизонт плана (дней, включая сегодня)</span>
             <input
               type="number"
               min={1}
               max={31}
-              className="mt-1 w-full bg-black/30 border border-white/10 rounded px-3 py-1.5 text-sm tabular-nums"
+              className="input font-mono tabular-nums"
               value={planHorizonDays}
               onChange={(e) => setPlanHorizonDays(Math.trunc(Number(e.target.value) || 8))}
             />
-            <span className="text-[11px] text-white/30">Сколько дней отдаёт GET /players/&#123;id&#125;/plan. По умолчанию 8 (сегодня + 7).</span>
+            <span className="hint block">Сколько дней отдаёт GET /players/&#123;id&#125;/plan. По умолчанию 8 (сегодня + 7).</span>
           </label>
         </div>
 
-        <div className="flex items-center gap-3 pt-1">
-          <button className="btn-sky" disabled={saving} onClick={save}>
+        <div className="flex items-center gap-3.5 pt-8">
+          <button className="btn-sky btn-lg" disabled={saving} onClick={save}>
             {saving ? "Сохраняю…" : "Сохранить"}
           </button>
-          {ok && <span className="text-xs text-emerald-300">сохранено</span>}
-          {err && <span className="text-xs text-rose-400 break-all">{err}</span>}
+          {ok && <span className="text-[11px] text-[var(--success)]">сохранено</span>}
+          {err && <span className="text-[11px] text-[var(--danger)] break-all">{err}</span>}
         </div>
       </div>
     </section>

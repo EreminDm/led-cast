@@ -27,55 +27,55 @@ export function Widgets() {
 
   return (
     <div className="max-w-5xl">
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold">Виджеты</h2>
-        <p className="text-sm text-white/50">
-          Умный базовый ролик, который сам подстраивается под контекст. Виджет вешается на строку
-          версии базового ролика в форме кампании и выбирает конкретный ролик по сигналу.
-        </p>
+      {/* Заголовка раздела здесь нет: его печатает шапка рабочей области (T16.5). */}
+      <p className="lede mb-6">
+        Умный базовый ролик, который сам подстраивается под контекст. Виджет вешается на строку
+        версии базового ролика в форме кампании и выбирает конкретный ролик по сигналу.
+      </p>
+
+      <div className="marker">
+        Типы виджетов<span className="marker-ord">01</span>
       </div>
 
-      {err && <div className="mb-3 rounded bg-red-500/15 px-3 py-2 text-sm text-red-300">{err}</div>}
+      {err && <div className="alert mb-4">{err}</div>}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-[18rem_1fr]">
-        <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-[18rem_1fr]">
+        <div className="flex flex-col gap-0.5">
           {items.map((w) => (
             <button
               key={w.type}
               onClick={() => setSel(w.type)}
-              className={`rounded border px-3 py-3 text-left transition ${
-                sel === w.type ? "border-sky-500 bg-sky-500/10" : "border-white/10 bg-white/5 hover:bg-white/10"
-              }`}
+              className={`card-pick${sel === w.type ? " is-on" : ""}`}
             >
-              <div className="font-medium">{w.title}</div>
-              <div className="mt-1 text-xs text-white/50">{w.summary}</div>
+              <div className="card-pick-title">{w.title}</div>
+              <div className="card-pick-sub">{w.summary}</div>
             </button>
           ))}
-          {!items.length && !err && <div className="text-sm text-white/40">Загрузка…</div>}
+          {!items.length && !err && <div className="text-[13px] text-[var(--text-soft)]">Загрузка…</div>}
         </div>
 
         {current && (
-          <div className="rounded border border-white/10 bg-white/5 p-4">
+          <div className="panel border-[var(--line-strong)] px-[22px] pb-[22px] pt-5">
             <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-base font-semibold">{current.title}</h3>
-              <code className="text-xs text-white/40">{current.type}</code>
+              <h3 className="text-[17px] font-bold">{current.title}</h3>
+              <code className="font-mono text-[11px] text-[var(--text-soft)]">{current.type}</code>
             </div>
-            <p className="mt-2 text-sm text-white/70">{current.summary}</p>
+            <p className="mt-2 text-[13px] text-[var(--text-muted)]">{current.summary}</p>
 
             {/* Живой сигнал выбранного виджета: температурный — текущая t°, временной —
                 текущее время (в TZ парка). Помогает подобрать пороги/окна на глаз. */}
             {current.type === "temperature" && <TempNow />}
             {current.type === "time_of_day" && <TimeNow />}
 
-            <h4 className="mt-4 text-xs font-semibold uppercase tracking-wide text-white/40">Как подключить</h4>
-            <p className="mt-1 whitespace-pre-line text-sm text-white/70">{current.howTo}</p>
+            <h4 className="marker mt-6">Как подключить</h4>
+            <p className="mt-1 whitespace-pre-line text-[13px] leading-relaxed text-[var(--text-muted)]">{current.howTo}</p>
 
             {current.maxN > 0 && (
-              <p className="mt-3 text-xs text-white/40">Максимум слотов/порогов: {current.maxN}</p>
+              <p className="hint">Максимум слотов/порогов: {current.maxN}</p>
             )}
 
-            <h4 className="mt-4 text-xs font-semibold uppercase tracking-wide text-white/40">Важно</h4>
-            <ul className="mt-1 list-disc pl-5 text-sm text-white/60">
+            <h4 className="marker mt-6">Важно</h4>
+            <ul className="mt-1 list-disc pl-5 text-[13px] leading-relaxed text-[var(--text-muted)]">
               <li>Виджет занимает тот же один слот — число рекламных позиций не меняется.</li>
               <li>Вне сигнала/при неопределённости играет базовый ролик версии (фолбэк всегда определён).</li>
               <li>Виджет вешается на каждую версию отдельно и композитится с ротацией по циклам.</li>
@@ -129,9 +129,9 @@ function TempNow() {
   }, [q]);
 
   return (
-    <div className="mt-3 rounded border border-white/10 bg-white/5 p-3">
+    <div className="panel mt-4">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-xs uppercase tracking-wide text-white/40">Сейчас</div>
+        <div className="label mb-0">Сейчас</div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -143,27 +143,27 @@ function TempNow() {
             value={city}
             onChange={(e) => setCity(e.target.value)}
             placeholder="город"
-            className="w-32 rounded border border-white/10 bg-black/20 px-2 py-1 text-xs outline-none focus:border-sky-500"
+            className="input h-[26px] w-32 text-xs"
           />
-          <button type="submit" className="rounded border border-white/10 px-2 py-1 text-xs hover:bg-white/10">
+          <button type="submit" className="btn-ghost">
             обновить
           </button>
         </form>
       </div>
       {data ? (
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-3xl font-semibold tabular-nums">{Math.round(data.tempC)}°</span>
-          <span className="text-sm text-white/50">{q.trim()}</span>
+        <div className="mt-2 flex items-baseline gap-3">
+          <span className="metric">{Math.round(data.tempC)}°</span>
+          <span className="text-[13px] text-[var(--text-muted)]">{q.trim()}</span>
           {data.stale && (
-            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] text-amber-300">устаревшая</span>
+            <span className="chip border-[var(--warning-border)] text-[var(--warning)]">устаревшая</span>
           )}
         </div>
       ) : err ? (
-        <div className="mt-2 text-xs text-amber-300/80">
+        <div className="hint text-[var(--warning)]">
           {/eather service not configured/i.test(err) ? "weather-сервис не подключён (--weather-url)" : err}
         </div>
       ) : (
-        <div className="mt-2 text-xs text-white/40">{loading ? "загрузка…" : "—"}</div>
+        <div className="hint">{loading ? "загрузка…" : "—"}</div>
       )}
     </div>
   );
@@ -202,11 +202,11 @@ function TimeNow() {
   });
 
   return (
-    <div className="mt-3 rounded border border-white/10 bg-white/5 p-3">
-      <div className="text-xs uppercase tracking-wide text-white/40">Сейчас</div>
-      <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-3xl font-semibold tabular-nums">{fmt.format(now)}</span>
-        <span className="text-sm text-white/50">{tz || "локальное время"}</span>
+    <div className="panel mt-4">
+      <div className="label">Сейчас</div>
+      <div className="flex items-baseline gap-3">
+        <span className="metric">{fmt.format(now)}</span>
+        <span className="text-[13px] text-[var(--text-muted)]">{tz || "локальное время"}</span>
       </div>
     </div>
   );

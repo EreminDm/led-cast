@@ -4,9 +4,13 @@
 import type { PlayerBlock, ScreenBlock } from "./types";
 
 const META: Record<PlayerBlock, { label: string; cls: string }> = {
-  ad: { label: "Реклама", cls: "bg-sky-500/25 border-sky-400/50 text-sky-100" },
-  info: { label: "Время", cls: "bg-amber-500/25 border-amber-400/50 text-amber-100" },
-  social: { label: "Социальный", cls: "bg-violet-500/25 border-violet-400/50 text-violet-100" },
+  // Оттенок в системе означает принадлежность только у партнёров (DESIGN.md
+  // § The one exception). Блоки подписаны словами, поэтому цвет им не нужен —
+  // различает их тон поверхности. Акцент только у рекламного: он и есть предмет
+  // продукта, остальные полосы обслуживают его.
+  ad: { label: "Реклама", cls: "bg-[var(--primary-soft)] border-[var(--primary-border)] text-[var(--text)]" },
+  info: { label: "Время", cls: "bg-[var(--surface-soft)] border-[var(--line-strong)] text-[var(--text-muted)]" },
+  social: { label: "Социальный", cls: "bg-[var(--surface-muted)] border-[var(--line-strong)] text-[var(--text-muted)]" },
 };
 
 const MIN_PCT = 5;
@@ -64,7 +68,7 @@ export function ScreenPreview({
 
   return (
     <div
-      className="relative mx-auto select-none overflow-hidden rounded border border-white/20 bg-black/30"
+      className="relative mx-auto select-none overflow-hidden border border-[var(--line-strong)] bg-[var(--canvas)]"
       style={{ width: boxW, height: boxH, display: "flex", flexDirection: vertical ? "column" : "row" }}
     >
       {blocks.map((bl) => (
@@ -84,7 +88,7 @@ export function ScreenPreview({
         <div
           key={i}
           onPointerDown={(e) => onDown(i, e)}
-          className="absolute bg-white/40 hover:bg-white/80"
+          className="absolute bg-[var(--line-strong)] hover:bg-[var(--primary)]"
           style={
             vertical
               ? { left: 0, right: 0, top: `${b}%`, height: 7, transform: "translateY(-50%)", cursor: "row-resize" }
