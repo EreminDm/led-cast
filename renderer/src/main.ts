@@ -31,17 +31,22 @@ const compositor = new Compositor(root, catalog, {
 
 // setZonePlaylist приходит с assetId-элементами; резолвим через каталог.
 // Если в плейлисте есть незнакомый (свежезагруженный) ассет — обновляем каталог.
+//
+// Смотрим ВСЕ ссылки, а не только число элементов: раньше каталог перечитывался,
+// лишь когда не резолвился целый элемент. Но вторая версия ролика (spec_13 §5),
+// альфа-слой или окно виджета — это ассет ВНУТРИ элемента; при его пропаже
+// элемент всё равно резолвился по первой версии, счётчик сходился, и каталог не
+// обновлялся. Из-за этого версия, докачанная после последней загрузки страницы,
+// молча выпадала навсегда — экран крутил только первую.
 async function applyZonePlaylist(zoneId: string, playlist: Playlist) {
-  let resolved = catalog.resolvePlaylist(playlist);
-  if (resolved.items.length < playlist.items.length) {
+  if (catalog.missingAssetIds(playlist).length) {
     try {
       await catalog.refresh();
     } catch (e) {
       console.warn("[ledcast] catalog refresh failed", e);
     }
-    resolved = catalog.resolvePlaylist(playlist);
   }
-  compositor.applyZonePlaylist(zoneId, resolved);
+  compositor.applyZonePlaylist(zoneId, catalog.resolvePlaylist(playlist));
 }
 
 // Гарантируем наличие ассета в каталоге (для source слоя после ingest).

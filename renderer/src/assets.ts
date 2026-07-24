@@ -19,7 +19,13 @@ export class AssetCatalog {
   async refresh(): Promise<void> {
     const res = await fetch("/api/assets");
     if (!res.ok) throw new Error(`GET /api/assets ${res.status}`);
-    const assets: Asset[] = await res.json();
+    this.load(await res.json());
+  }
+
+  // load — заменить содержимое каталога набором ассетов. Единая точка входа для
+  // refresh() и для тестов: позволяет проверить резолв/missingAssetIds без fetch
+  // и DOM (запуск под голым Node).
+  load(assets: Asset[]): void {
     this.byId = new Map(assets.map((a) => [a.id, a]));
   }
 
@@ -142,4 +148,41 @@ export class AssetCatalog {
     }
     return { id: pl.id, loop: pl.loop, items };
   }
+
+  // missingAssetIds — asset_id из плейлиста, которых нет в каталоге (пусто =
+  // каталог полон и плейлист резолвится без потерь).
+  missingAssetIds(pl: Playlist): string[] {
+    return playlistAssetIds(pl).filter((id) => !this.byId.has(id));
+  }
+}
+
+// playlistAssetIds — ВСЕ asset_id, на которые ссылается плейлист: сам элемент,
+// legacy-оверлей, версии базы (spec_13 §5), окна/пороги виджета внутри версии
+// (spec_14/15 §5) и версии альфа-слоёв (§6).
+//
+// Полнота здесь критична. resolve* молча выкидывают незнакомый каталогу ассет, а
+// по числу items пропажу не видно, когда ассет — не сам элемент, а ВЕРСИЯ внутри
+// него: элемент всё равно резолвится по первой версии, счётчик сходится. Именно
+// так вторая версия ролика, докачанная уже после загрузки страницы, выпадала
+// навсегда. Пропусти здесь любую ветку ссылок — и та же тихая потеря вернётся,
+// поэтому список закреплён отдельным .check.ts.
+export function playlistAssetIds(pl: Playlist): string[] {
+  const ids: string[] = [];
+  const push = (id?: string) => {
+    if (id) ids.push(id);
+  };
+  const widgetAssets = (w?: PlaylistWidget) => {
+    for (const s of w?.timeOfDay?.slots ?? []) push(s.assetId);
+    for (const t of w?.temperature?.thresholds ?? []) push(t.assetId);
+  };
+  for (const it of pl.items) {
+    push(it.assetId);
+    push(it.overlay);
+    for (const v of it.baseVersions ?? []) {
+      push(v.assetId);
+      widgetAssets(v.widget);
+    }
+    for (const l of it.alpha ?? []) for (const id of l.versions) push(id);
+  }
+  return ids;
 }

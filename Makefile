@@ -63,7 +63,7 @@ test-hub:
 
 ## check — типизация фронтендов + логика виджетов рендерера
 check:
-	cd renderer  && npx tsc --noEmit && node src/zones/widget.check.ts
+	cd renderer  && npx tsc --noEmit && node src/zones/widget.check.ts && node src/catalog.check.ts
 	cd admin     && npx tsc --noEmit
 	cd hub/admin && npx tsc --noEmit
 
