@@ -7,8 +7,12 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// subjectFor — subject плана плеера (зеркалит hub, spec_7.3 §3).
-func subjectFor(playerID string) string { return "ledcast.pl." + playerID }
+// legacySubjectFor — subject плана плеера по схеме ДО spec_18.
+//
+// Используется, только когда хаб не прислал subject в провижн-бандле, — то
+// есть на парке, поднятом до многоклиентности. Хаб на переходный период
+// публикует в оба subject'а, поэтому такой экран продолжает получать nudge.
+func legacySubjectFor(playerID string) string { return "ledcast.pl." + playerID }
 
 // connectNATS подписывает агента на свой nudge-subject (spec_7.3). Пустой
 // NATSURL или ошибка коннекта → чистый поллинг (nudge недоступен, не критично).
@@ -40,7 +44,14 @@ func (a *Agent) connectNATS(ctx context.Context) {
 		a.log.Warn("hub-agent: nats connect failed — polling only", "err", err)
 		return
 	}
-	subj := subjectFor(a.cfg.PlayerID)
+	// Subject берём тот, что выдал хаб: он несёт сегмент клиента, а креды
+	// клиента не дают подписаться на чужой контур (spec_18 §6.6.2).
+	subj := a.cfg.NATSSubject
+	if subj == "" {
+		subj = legacySubjectFor(a.cfg.PlayerID)
+		a.log.Warn("hub-agent: subject не задан — старая схема; перепровижиньте экран (spec_18 §6.6.2)",
+			"subject", subj)
+	}
 	if _, err := nc.Subscribe(subj, func(_ *nats.Msg) {
 		// Источник истины — HTTP: nudge лишь будит забор бандла.
 		a.kick()

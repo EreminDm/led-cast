@@ -20,10 +20,18 @@ import (
 
 // Config — параметры hub-agent (spec_7.4 §3). Пустой HubURL ⇒ агент выключен.
 type Config struct {
-	HubURL      string // база hub, напр. https://hub.example.com
-	HubToken    string // bearer к hub (/api/... и /media/)
-	NATSURL     string // tls://...; пусто = только поллинг
-	NATSCreds   string // creds-файл плеера для NATS
+	HubURL    string // база hub, напр. https://hub.example.com
+	HubToken  string // bearer к hub (/api/... и /media/)
+	NATSURL   string // tls://...; пусто = только поллинг
+	NATSCreds string // creds-файл плеера для NATS
+	// NATSSubject — subject nudge ЦЕЛИКОМ, как его выдал хаб в провижн-бандле
+	// (spec_18 §6.6.2): ledcast.<tenant>.pl.<id>.
+	//
+	// Берётся готовым, а не собирается здесь, намеренно: схема subject'ов —
+	// решение хаба, и плеер не должен её знать. Пусто → старая схема
+	// ledcast.pl.<id>, чтобы парк, поднятый до spec_18, продолжал получать
+	// nudge до перепровижининга.
+	NATSSubject string
 	PlayerID    string // identity.ID — subject ledcast.pl.<id>
 	Version     string // версия плеерного бинаря (для репорта 7.7)
 	Poll        time.Duration

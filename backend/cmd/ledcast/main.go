@@ -63,6 +63,8 @@ func main() {
 	licensePoll := flag.Duration("license-poll", 5*time.Minute, "период лицензионного хартбита (spec_17 §6.2); влияет на скорость обнаружения конфликта и реакции на отзыв")
 	hubNATSURL := flag.String("hub-nats-url", os.Getenv("LEDCAST_HUB_NATS_URL"), "NATS для nudge (spec_7.3), напр. tls://nats.example.com:4222; пусто = только поллинг")
 	hubNATSCreds := flag.String("hub-nats-creds", os.Getenv("LEDCAST_HUB_NATS_CREDS"), "creds-файл (nkey/JWT) плеера для NATS")
+	hubNATSSubject := flag.String("hub-nats-subject", os.Getenv("LEDCAST_HUB_NATS_SUBJECT"),
+		"subject nudge из провижн-бандла (spec_18 §6.6.2); пусто = старая схема ledcast.pl.<id>")
 	hubPoll := flag.Duration("hub-poll", 60*time.Second, "период HTTP-поллинга плана hub (spec_7.4)")
 	hubTimePoll := flag.Duration("hub-time-poll", 5*time.Minute, "период поллинга /api/time hub (spec_7.4)")
 	hubAdZone := flag.String("hub-ad-zone", "", "id рекламной зоны для pull-ротации (spec_7.6); пусто = авто по kind==ad")
@@ -135,14 +137,15 @@ func main() {
 	var agent *hubagent.Agent
 	if *hubURL != "" {
 		agent = hubagent.New(hubagent.Config{
-			HubURL:    *hubURL,
-			HubToken:  *hubToken,
-			NATSURL:   *hubNATSURL,
-			NATSCreds: *hubNATSCreds,
-			PlayerID:  ident.ID,
-			Version:   version,
-			Poll:      *hubPoll,
-			TimePoll:  *hubTimePoll,
+			HubURL:      *hubURL,
+			HubToken:    *hubToken,
+			NATSURL:     *hubNATSURL,
+			NATSCreds:   *hubNATSCreds,
+			NATSSubject: *hubNATSSubject,
+			PlayerID:    ident.ID,
+			Version:     version,
+			Poll:        *hubPoll,
+			TimePoll:    *hubTimePoll,
 		}, db, transfers, logger)
 	}
 	// Типизированный nil *Agent нельзя класть в интерфейс напрямую (стал бы non-nil).
