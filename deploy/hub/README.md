@@ -41,8 +41,12 @@ make logs             # проверить старт (hub: "http listening", na
    LEDCAST_HUB_NATS_URL=nats://ledcast.kz:4222
    LEDCAST_HUB_NATS_CREDS=/data/nats.creds
    ```
-   и примонтировать общий `nats/player.creds` в `/data/nats.creds`
+   и примонтировать общий `nats/creds/player.creds` в `/data/nats.creds`
    (в `deploy/docker/docker-compose.yml` уже есть закомментированная строка mount).
+
+   > После spec_18 этот путь переходный: общий `player.creds` даёт подписку на
+   > **весь парк**. Боевая настройка — `<tenant>.creds` из провижн-бандла, см.
+   > `UPGRADE-spec18.md` п.6.
 
 ## Команды (`make help`)
 
@@ -58,8 +62,13 @@ make logs             # проверить старт (hub: "http listening", na
 
 JWT-режим (operator/account/user), см. spec_12 §6. `make secrets` через
 `natsio/nats-box` чеканит:
-- `nats/hub.creds` — публикатор (монтируется в hub), `nats/player.creds` — подписчик
-  (раздать плеерам), `nats/resolver.conf` — конфиг сервера (operator + memory-resolver).
+- `nats/creds/hub.creds` — публикатор, `nats/creds/player.creds` — подписчик
+  (раздать плеерам), `nats/creds/<tenant>.creds` — подписчик одного клиента
+  (spec_18 §6.6.2), `nats/resolver.conf` — конфиг сервера (operator + memory-resolver).
+
+Готовые creds лежат в подкаталоге `creds/`, и в хаб монтируется только он:
+рядом, в `nats/nsc`, — приватный ключ оператора, которым чеканятся любые креды
+к брокеру.
 
 v1 — **shared** `player.creds` на всех плееров (каждый слушает свой subject).
 Фаза 2 — per-player nkey/JWT + TLS на 4222.

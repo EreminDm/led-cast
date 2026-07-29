@@ -54,7 +54,11 @@ VOLUME ["/data"]
 EXPOSE 9090
 ENV TZ=Asia/Almaty
 
+# Проба идёт в /api/health, а не в /api/time: health заведён ровно для этого и
+# не отдаёт ничего. Раньше здесь стоял /api/time, и он же был единственной
+# причиной считать его открытым — маршрут ушёл бы под сессию, и контейнер
+# оказался бы «unhealthy» при полностью исправном хабе.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:9090/api/time >/dev/null || exit 1
+  CMD curl -fsS http://127.0.0.1:9090/api/health >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

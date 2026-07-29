@@ -21,11 +21,14 @@ else
 fi
 
 # ── NATS creds ──
-if [ -f nats/resolver.conf ] && [ -f nats/hub.creds ]; then
+if [ -f nats/resolver.conf ] && [ -f nats/creds/hub.creds ]; then
   echo "== NATS creds уже есть — пропускаю (удали nats/nsc для полной перегенерации)"
 else
   echo "== генерю NATS creds (natsio/nats-box → nsc)…"
-  docker run --rm -v "$(pwd)/nats:/work" natsio/nats-box:latest sh /work/gen-creds.sh
+  # Аргументы — идентификаторы клиентов (spec_18 §6.6.2): под каждого выпускается
+  # свой креденшл с подпиской только на его контур. Без аргументов создаётся
+  # только инфраструктура и ПЕРЕХОДНЫЙ общий player.creds.
+  docker run --rm -v "$(pwd)/nats:/work" natsio/nats-box:latest sh /work/gen-creds.sh "$@"
 fi
 
 echo

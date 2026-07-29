@@ -15,7 +15,10 @@ bootstrap: ## Docker + compose + swap + firewall (голый Ubuntu, sudo, од�
 	@bash ./bootstrap.sh
 
 secrets: ## сгенерить .env (случайные токены) + NATS creds (nsc в nats-box)
-	@bash ./gen-secrets.sh
+	@bash ./gen-secrets.sh $(TENANTS)
+
+tenant-creds: ## NATS-креды клиента: make tenant-creds TENANTS="t_ABC t_DEF" (spec_18 §6.6.2)
+	@docker run --rm -v "$(PWD)/nats:/work" natsio/nats-box:latest sh /work/gen-creds.sh $(TENANTS)
 
 build: ## собрать образ hub
 	$(COMPOSE) build
@@ -41,5 +44,5 @@ backup: ## дамп hub.db + tar медиатеки в ./backups/
 
 guard: ## проверка предусловий перед up (.env + NATS creds)
 	@test -f .env             || { echo "нет .env → make secrets"; exit 1; }
-	@test -f nats/resolver.conf || { echo "нет nats/resolver.conf → make secrets"; exit 1; }
-	@test -f nats/hub.creds     || { echo "нет nats/hub.creds → make secrets"; exit 1; }
+	@test -f nats/resolver.conf   || { echo "нет nats/resolver.conf → make secrets"; exit 1; }
+	@test -f nats/creds/hub.creds || { echo "нет nats/creds/hub.creds → make secrets"; exit 1; }
