@@ -42,6 +42,11 @@ func Open(path string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
+	// Внешние идентификаторы клиентов (spec_18 §4.1) — после миграций: SQL не
+	// умеет чеканить случайное значение построчно.
+	if err := s.EnsureTenantUIDs(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -89,8 +94,17 @@ func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // CreateClient заводит клиента и пишет событие.
 func (s *Store) CreateClient(name, contact, note string, now time.Time) (model.Client, error) {
-	res, err := s.db.Exec(`INSERT INTO clients (name, contact, note, created_at) VALUES (?, ?, ?, ?)`,
-		name, contact, note, ts(now))
+	// Внешний идентификатор чеканится ЗДЕСЬ, а не при старте сервиса
+	// (spec_18 §4.1). EnsureTenantUIDs проходит по базе один раз при открытии и
+	// клиента, заведённого позже, уже не увидит — такой клиент остался бы без
+	// идентификатора, то есть невидимым для хаба, и это выяснилось бы только
+	// при попытке выдать ему доступ.
+	uid, err := NewTenantUID()
+	if err != nil {
+		return model.Client{}, err
+	}
+	res, err := s.db.Exec(`INSERT INTO clients (name, contact, note, created_at, tenant_uid) VALUES (?, ?, ?, ?, ?)`,
+		name, contact, note, ts(now), uid)
 	if err != nil {
 		return model.Client{}, fmt.Errorf("создание клиента: %w", err)
 	}
@@ -110,8 +124,9 @@ func (s *Store) CreateClient(name, contact, note string, now time.Time) (model.C
 func (s *Store) GetClient(id int64) (model.Client, error) {
 	var c model.Client
 	var archived int
-	err := s.db.QueryRow(`SELECT id, name, contact, note, created_at, archived FROM clients WHERE id = ?`, id).
-		Scan(&c.ID, &c.Name, &c.Contact, &c.Note, &c.CreatedAt, &archived)
+	err := s.db.QueryRow(`SELECT id, name, contact, note, COALESCE(tenant_uid,''), created_at, archived
+		FROM clients WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &c.Contact, &c.Note, &c.TenantUID, &c.CreatedAt, &archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -121,7 +136,8 @@ func (s *Store) GetClient(id int64) (model.Client, error) {
 
 // ListClients возвращает всех клиентов по имени.
 func (s *Store) ListClients() ([]model.Client, error) {
-	rows, err := s.db.Query(`SELECT id, name, contact, note, created_at, archived FROM clients ORDER BY name`)
+	rows, err := s.db.Query(`SELECT id, name, contact, note, COALESCE(tenant_uid,''), created_at, archived
+		FROM clients ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +146,7 @@ func (s *Store) ListClients() ([]model.Client, error) {
 	for rows.Next() {
 		var c model.Client
 		var archived int
-		if err := rows.Scan(&c.ID, &c.Name, &c.Contact, &c.Note, &c.CreatedAt, &archived); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Contact, &c.Note, &c.TenantUID, &c.CreatedAt, &archived); err != nil {
 			return nil, err
 		}
 		c.Archived = archived != 0

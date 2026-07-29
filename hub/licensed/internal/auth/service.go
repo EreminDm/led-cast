@@ -304,3 +304,40 @@ func CheckCSRF(sessionToken, got string) bool {
 	want := CSRFToken(sessionToken)
 	return hmac.Equal([]byte(want), []byte(got))
 }
+
+// ErrTOTPReused — код аутентификатора уже был использован.
+//
+// Отдельная ошибка, а не ErrDenied, и это важно. Вход гасит использованный шаг
+// (MarkTOTPStep) — защита от переигрывания подсмотренного кода. Значит
+// подтверждение действия ТЕМ ЖЕ кодом в том же 30-секундном окне будет
+// отвергнуто, и без отдельного сообщения это выглядит как «система сломалась»,
+// а не как защита (spec_18 §9.2).
+var ErrTOTPReused = errors.New("код уже использован")
+
+// ConfirmOwner проверяет пароль владельца и код аутентификатора для ОДНОГО
+// действия (spec_18 §9.2).
+//
+// Подтверждение действует на одно действие, не на сессию и не на окно времени:
+// «подтвердил на 10 минут» — ровно та дыра, ради закрытия которой оно и
+// вводится. Поэтому здесь нет ни кэша, ни отметки в сессии.
+func (s *Service) ConfirmOwner(password, totpCode string, now time.Time) error {
+	creds, err := s.Store.Credentials()
+	if err != nil {
+		return ErrDenied
+	}
+	// Оба фактора считаются всегда, без раннего выхода: время ответа не должно
+	// подсказывать, какой из них не сошёлся.
+	pwOK := VerifyPassword(password, creds.PasswordHash)
+	step, totpOK := ValidateTOTP(creds.TOTPSecret, totpCode, now)
+	if !pwOK || !totpOK {
+		return ErrDenied
+	}
+	fresh, err := s.Store.MarkTOTPStep(step)
+	if err != nil {
+		return err
+	}
+	if !fresh {
+		return ErrTOTPReused
+	}
+	return nil
+}

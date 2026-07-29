@@ -76,6 +76,13 @@ func Router(d Deps) (http.Handler, error) {
 		v1.Group(func(g chi.Router) {
 			g.Use(s.requireHubToken)
 			g.Post("/heartbeat", s.heartbeat)
+			// Синхронизация учёток и состояния клиентов (spec_18 §5.3).
+			// Тот же машинный путь и тот же секрет: входящего пути в контур
+			// суперадминки не появляется.
+			g.Post("/accounts/sync", s.accountsSync)
+			// Гашение билета на просмотр контура (spec_18 §10). Тем же
+			// направлением: хаб спрашивает, сервис отвечает.
+			g.Post("/owner-view/redeem", s.redeemOwnerView)
 		})
 	})
 
@@ -100,6 +107,14 @@ func Router(d Deps) (http.Handler, error) {
 
 			in.Get("/clients", s.showClients)
 			in.Post("/clients", s.addClient)
+
+			// Доступ клиентов в хаб (spec_18 §9.1, §9.3, §9.6). Каждое
+			// действие требует повторного подтверждения владельца (§9.2).
+			in.Get("/client/{id}", s.showClient)
+			in.Post("/client/{id}/accounts", s.addHubAccount)
+			in.Post("/client/{id}/accounts/{uid}/{action}", s.hubAccountAction)
+			in.Post("/client/{id}/delete", s.deleteTenant)
+			in.Post("/client/{id}/view", s.openOwnerView)
 
 			in.Get("/mint", s.showMint)
 			in.Post("/mint", s.doMint)

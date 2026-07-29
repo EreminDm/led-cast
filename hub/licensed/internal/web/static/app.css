@@ -738,3 +738,58 @@ table.data tbody tr:hover {
     gap: var(--sp-sm);
   }
 }
+
+/* --- Доступ клиентов в хаб (spec_18 §9.1) --- */
+
+/* Временный пароль: показывается ОДИН раз, поэтому крупно и в рамке акцентом —
+   это единственный момент, когда его можно прочитать. */
+.secret-value {
+  margin: 8px 0 12px;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text);
+  user-select: all;
+}
+.panel-accent { border-color: var(--primary); }
+.panel-danger { border-color: var(--danger, var(--primary)); }
+
+/* Подтверждение владельца встроено в каждую строку действий (§9.2):
+   подтверждение действует на одно действие, а не на сессию. */
+.row-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.confirm-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.input-sm {
+  width: 8.5rem;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.field-row {
+  display: flex;
+  gap: 16px;
+}
+.field-row .field { flex: 1; }
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 20px;
+  margin: 0;
+}
+.kv dt {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.kv dd { margin: 0; }
+.mono { font-family: var(--mono); }

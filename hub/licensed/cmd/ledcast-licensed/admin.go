@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"ledcastlicensed/internal/auth"
 	"ledcastlicensed/internal/licensekey"
 	"ledcastlicensed/internal/model"
 	"ledcastlicensed/internal/store"
@@ -82,6 +84,8 @@ func runAdmin(args []string) bool {
 		err = cmdAuthStatus(rest)
 	case "break-glass":
 		err = cmdBreakGlass(rest)
+	case "hub-user":
+		err = cmdHubUser(rest)
 	default:
 		fmt.Fprintf(os.Stderr, "неизвестная команда %q\n\n%s", cmd, adminUsage)
 		os.Exit(2)
@@ -140,10 +144,14 @@ func cmdClients(args []string) error {
 		fmt.Println("клиентов нет")
 		return nil
 	}
+	// Идентификатор контура печатаем здесь, а не только в карточке: он нужен
+	// при обновлении хаба (LEDCAST_SEED_TENANT_UID) и при выпуске NATS-кредов,
+	// то есть ровно там, где веб-панель под рукой может и не быть.
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tКЛИЕНТ\tКОНТАКТ\tЗАВЕДЁН")
+	fmt.Fprintln(tw, "ID\tКЛИЕНТ\tКОНТУР\tКОНТАКТ\tЗАВЕДЁН")
 	for _, c := range list {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", c.ID, c.Name, dash(c.Contact), c.CreatedAt[:10])
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n",
+			c.ID, c.Name, dash(c.TenantUID), dash(c.Contact), c.CreatedAt[:10])
 	}
 	return tw.Flush()
 }
@@ -319,3 +327,188 @@ func inclusiveExpiry(rfc string) string {
 	}
 	return t.Add(-time.Second).UTC().Format("2006-01-02")
 }
+
+// --- Учётки клиентов в хабе (spec_18 §11.4) ---
+//
+// Аварийный путь и первичный посев: UI требует пароля владельца и кода
+// аутентификатора (§9.2), а на свежем сервере до первого входа их ещё нет.
+// Работает изнутри контейнера — из сети этих команд не позвать.
+
+func cmdHubUser(args []string) error {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, hubUserUsage)
+		os.Exit(2)
+	}
+	sub, rest := args[0], args[1:]
+	fs := flag.NewFlagSet("hub-user "+sub, flag.ExitOnError)
+	client := fs.Int64("client", 0, "id клиента (см. clients)")
+	login := fs.String("login", "", "логин учётной записи")
+	role := fs.String("role", model.RoleAdmin, "роль: admin | operator | viewer")
+	st, err := openDB(fs, rest)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	now := time.Now()
+
+	switch sub {
+	case "add":
+		if *client == 0 || *login == "" {
+			return fmt.Errorf("нужны -client и -login")
+		}
+		if !model.ValidRole(*role) {
+			return fmt.Errorf("неизвестная роль %q", *role)
+		}
+		c, err := st.GetClient(*client)
+		if err != nil {
+			return fmt.Errorf("клиент #%d не найден", *client)
+		}
+		pw, err := newTempPassword()
+		if err != nil {
+			return err
+		}
+		hash, err := auth.HashPassword(pw)
+		if err != nil {
+			return err
+		}
+		id, err := store.NewAccountID()
+		if err != nil {
+			return err
+		}
+		if _, err := st.CreateHubAccount(model.HubAccount{
+			ID: id, ClientID: c.ID, Login: strings.ToLower(*login), Role: *role,
+			Status: model.AccountActive, PwEpoch: 1, TempHash: hash,
+		}, now); err != nil {
+			return err
+		}
+		_ = st.AddEvent(model.Event{At: now.UTC().Format(time.RFC3339),
+			Kind: model.EventHubUserCreated, Actor: "cli", Detail: *login})
+		printHubSecret(c.Name, *login, *role, pw)
+		return nil
+
+	case "reset":
+		if *login == "" {
+			return fmt.Errorf("нужен -login")
+		}
+		acc, err := findAccountByLogin(st, *login)
+		if err != nil {
+			return err
+		}
+		pw, err := newTempPassword()
+		if err != nil {
+			return err
+		}
+		hash, err := auth.HashPassword(pw)
+		if err != nil {
+			return err
+		}
+		if err := st.ResetHubAccountPassword(acc.ID, hash); err != nil {
+			return err
+		}
+		_ = st.AddEvent(model.Event{At: now.UTC().Format(time.RFC3339),
+			Kind: model.EventHubUserReset, Actor: "cli", Detail: *login})
+		c, _ := st.GetClient(acc.ClientID)
+		printHubSecret(c.Name, acc.Login, acc.Role, pw)
+		return nil
+
+	case "disable", "enable":
+		if *login == "" {
+			return fmt.Errorf("нужен -login")
+		}
+		acc, err := findAccountByLogin(st, *login)
+		if err != nil {
+			return err
+		}
+		status := model.AccountDisabled
+		if sub == "enable" {
+			status = model.AccountActive
+		}
+		if err := st.SetHubAccountStatus(acc.ID, status); err != nil {
+			return err
+		}
+		fmt.Printf("учётка %s → %s\n", acc.Login, status)
+		return nil
+
+	case "list":
+		if *client == 0 {
+			return fmt.Errorf("нужен -client")
+		}
+		accs, err := st.ListHubAccounts(*client)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "ЛОГИН\tРОЛЬ\tСТАТУС\tЭПОХА\tЗАВЕДЕНА")
+		for _, a := range accs {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", a.Login, a.Role, a.Status, a.PwEpoch, a.CreatedAt[:10])
+		}
+		return w.Flush()
+	}
+	fmt.Fprint(os.Stderr, hubUserUsage)
+	os.Exit(2)
+	return nil
+}
+
+func findAccountByLogin(st *store.Store, login string) (model.HubAccount, error) {
+	clients, err := st.ListClients()
+	if err != nil {
+		return model.HubAccount{}, err
+	}
+	for _, c := range clients {
+		accs, err := st.ListHubAccounts(c.ID)
+		if err != nil {
+			return model.HubAccount{}, err
+		}
+		for _, a := range accs {
+			if a.Login == strings.ToLower(login) {
+				return a, nil
+			}
+		}
+	}
+	return model.HubAccount{}, fmt.Errorf("учётка %q не найдена", login)
+}
+
+// newTempPassword — близнец одноимённой в internal/api/access.go: CLI живёт в
+// package main, и тянуть ради одной функции экспорт из api не стоит.
+func newTempPassword() (string, error) {
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	for i, b := range buf {
+		if i > 0 && i%4 == 0 {
+			sb.WriteByte('-')
+		}
+		sb.WriteByte(alphabet[int(b)%32])
+	}
+	return sb.String(), nil
+}
+
+// printHubSecret показывает временный пароль ОДИН раз (§9.1).
+func printHubSecret(client, login, role, pw string) {
+	fmt.Printf(`
+  Учётная запись для входа в хаб создана.
+
+    Клиент:   %s
+    Логин:    %s
+    Роль:     %s
+    Пароль:   %s
+
+  Пароль показан ОДИН РАЗ и нигде не сохранён — в базе только Argon2id-хэш.
+  Передайте его клиенту; при первом входе хаб потребует задать собственный.
+
+`, client, login, role, pw)
+}
+
+const hubUserUsage = `ledcast-licensed hub-user <команда> [флаги]
+
+  add      завести учётку клиенту и напечатать временный пароль (один раз)
+  reset    выдать новый временный пароль
+  disable  отключить учётку
+  enable   включить обратно
+  list     показать учётки клиента
+
+Флаги: -db -client -login -role
+`

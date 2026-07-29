@@ -13,6 +13,7 @@
         <th>Контакт</th>
         <th>Ключей</th>
         <th>Заметка</th>
+        <th>Доступ</th>
         <th>Заведён</th>
       </tr>
     </thead>
@@ -20,13 +21,14 @@
       {{range $i, $c := .Data}}
       <tr>
         <td class="col-num">{{inc $i}}</td>
-        <td class="cell-name">{{$c.Name}}</td>
+        <td class="cell-name"><a href="/client/{{$c.ID}}">{{$c.Name}}</a></td>
         <td>{{dash $c.Contact}}</td>
         <td>
           {{$c.Keys}}
           {{if $c.Conflicts}}<span class="chip chip-danger">конфликт {{$c.Conflicts}}</span>{{end}}
         </td>
         <td class="cell-sub">{{dash $c.Note}}</td>
+        <td>{{if $c.Accounts}}{{$c.Accounts}}{{else}}<span class="cell-sub">нет</span>{{end}}</td>
         <td class="nowrap">{{date $c.CreatedAt}}</td>
       </tr>
       {{end}}

@@ -99,6 +99,19 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"inc": func(i int) int { return i + 1 },
+	// role — человеческое название роли клиента (spec_18 §4.3). В шаблонах
+	// хранятся машинные значения: они же уезжают в хаб.
+	"role": func(r string) string {
+		switch r {
+		case "admin":
+			return "администратор"
+		case "operator":
+			return "оператор"
+		case "viewer":
+			return "наблюдатель"
+		}
+		return r
+	},
 }
 
 // New разбирает шаблоны.

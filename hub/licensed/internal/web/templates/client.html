@@ -1,0 +1,226 @@
+{{define "content"}}
+{{$c := .Data.Client}}
+<div class="page-head">
+  <h1 class="page-title">{{$c.Name}}</h1>
+</div>
+
+{{/* Временный пароль показывается ОДИН раз (spec_18 §9.1): в базе только
+     Argon2id-хэш, вернуться к нему нельзя — остаётся лишь новый сброс. */}}
+{{if .Data.NewSecret}}
+<div class="panel panel-accent mb-lg">
+  <div class="panel-body">
+    <p class="marker"><span class="marker-ord">!</span> Временный пароль · {{.Data.NewLogin}}</p>
+    <p class="secret-value">{{.Data.NewSecret}}</p>
+    <p class="hint">
+      Показан один раз и нигде не сохранён — передайте его клиенту сейчас.
+      При первом входе в хаб система потребует задать собственный пароль.
+      Потеряли — только новый сброс.
+    </p>
+  </div>
+</div>
+{{end}}
+
+<div class="panel mb-lg">
+  <div class="panel-body">
+    <dl class="kv">
+      <dt>Контакт</dt><dd>{{dash $c.Contact}}</dd>
+      <dt>Заметка</dt><dd>{{dash $c.Note}}</dd>
+      <dt>Идентификатор контура</dt><dd class="mono">{{dash .Data.UID}}</dd>
+      {{/* Квота экранов = число активных лицензий (§9.5). Клиент не заведёт в
+           хабе больше экранов, чем оплатил. */}}
+      <dt>Квота экранов</dt><dd>{{.Data.Quota}} (по числу активных лицензий)</dd>
+    </dl>
+  </div>
+</div>
+
+<p class="marker"><span class="marker-ord">01</span> Доступ в хаб</p>
+{{if .Data.Accounts}}
+<div class="table-box mb-lg">
+  <table class="data">
+    <thead>
+      <tr>
+        <th>Логин</th>
+        <th>Роль</th>
+        <th>Статус</th>
+        <th>Заведена</th>
+        <th>Действия</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.Accounts}}
+      <tr>
+        <td class="cell-name mono">{{.Login}}</td>
+        <td>{{role .Role}}</td>
+        <td>
+          {{if eq .Status "active"}}активна{{else}}<span class="chip chip-danger">отключена</span>{{end}}
+        </td>
+        <td class="nowrap">{{date .CreatedAt}}</td>
+        <td>
+          <div class="row-actions">
+            <form method="post" action="/client/{{$c.ID}}/accounts/{{.ID}}/reset" class="confirm-form">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+              <input class="input input-sm" type="password" name="password" placeholder="пароль" required />
+              <input class="input input-sm" name="totp" placeholder="код" inputmode="numeric" required />
+              <button class="btn" type="submit">Сбросить пароль</button>
+            </form>
+            <form method="post" action="/client/{{$c.ID}}/accounts/{{.ID}}/{{if eq .Status "active"}}disable{{else}}enable{{end}}" class="confirm-form">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+              <input class="input input-sm" type="password" name="password" placeholder="пароль" required />
+              <input class="input input-sm" name="totp" placeholder="код" inputmode="numeric" required />
+              <button class="btn" type="submit">{{if eq .Status "active"}}Отключить{{else}}Включить{{end}}</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<div class="panel mb-lg"><div class="empty">Учётных записей ещё нет.</div></div>
+{{end}}
+
+{{/* Учётки, заведённые админом клиента прямо в хабе (§9.3, правило 5).
+     Суперадминка их не чеканила, но обязана видеть: иначе у владельца слепое
+     пятно на часть людей с доступом к контуру. */}}
+{{if .Data.Local}}
+<p class="marker"><span class="marker-ord">02</span> Заведены админом клиента</p>
+<div class="table-box mb-lg">
+  <table class="data">
+    <thead>
+      <tr><th>Логин</th><th>Роль</th><th>Статус</th><th>Последний вход</th></tr>
+    </thead>
+    <tbody>
+      {{range .Data.Local}}
+      <tr>
+        <td class="cell-name mono">{{.Login}}</td>
+        <td>{{role .Role}}</td>
+        <td>{{if eq .Status "active"}}активна{{else}}отключена{{end}}</td>
+        <td class="nowrap">{{if .LastLoginAt}}{{date .LastLoginAt}}{{else}}никогда{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+<p class="marker"><span class="marker-ord">+</span> Новая учётная запись</p>
+<div class="panel mb-lg">
+  <div class="panel-body">
+    <form method="post" action="/client/{{$c.ID}}/accounts">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="login">Логин</label>
+        <input class="input" id="login" name="login" required placeholder="successmarket" />
+        <p class="hint">Уникален по всем клиентам: форма входа не спрашивает, чей он.</p>
+      </div>
+      <div class="field">
+        <label for="role">Роль</label>
+        <select class="input" id="role" name="role">
+          <option value="admin">Администратор — всё в контуре, включая секреты экранов</option>
+          <option value="operator" selected>Оператор — кампании, партнёры, медиатека, раздача</option>
+          <option value="viewer">Наблюдатель — только просмотр</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="note">Заметка</label>
+        <input class="input" id="note" name="note" placeholder="кто это, зачем" />
+      </div>
+      {{/* Подтверждение владельца — на каждое действие, а не на сессию (§9.2). */}}
+      <div class="field-row">
+        <div class="field">
+          <label for="pw-new">Ваш пароль</label>
+          <input class="input" id="pw-new" type="password" name="password" required />
+        </div>
+        <div class="field">
+          <label for="totp-new">Код аутентификатора</label>
+          <input class="input" id="totp-new" name="totp" inputmode="numeric" required />
+        </div>
+      </div>
+      <button class="btn btn-primary" type="submit">Завести и показать пароль</button>
+    </form>
+  </div>
+</div>
+
+{{/* Режим наблюдения (spec_18 §10): НЕ подмена клиента, а отдельный
+     read-only режим с плашкой и следом в обоих журналах. Клиент видит факт
+     входа — скрытый просмотр его коммерческих данных однажды пришлось бы
+     объяснять. */}}
+{{if .Data.ViewToken}}
+<div class="panel panel-accent mb-lg">
+  <div class="panel-body">
+    <p class="marker"><span class="marker-ord">→</span> Ссылка на просмотр контура</p>
+    <p class="secret-value">{{.Data.ViewToken}}</p>
+    <p class="hint">
+      Откройте в браузере: <b>&lt;адрес хаба&gt;/admin/owner-view?t=&lt;этот код&gt;</b>
+      Ссылка одноразовая и живёт 15 минут; сам просмотр — 30 минут, только чтение.
+      Клиент увидит этот вход в своём журнале.
+    </p>
+  </div>
+</div>
+{{end}}
+
+<p class="marker"><span class="marker-ord">→</span> Просмотр контура</p>
+<div class="panel mb-lg">
+  <div class="panel-body">
+    <p class="hint">
+      Открывает контур клиента <b>только на чтение</b>: изменить ничего нельзя
+      ни при какой роли. Это не вход под клиентом — иначе действия поставщика
+      стали бы неотличимы от действий клиента в журнале.
+    </p>
+    <form method="post" action="/client/{{$c.ID}}/view">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field-row">
+        <div class="field">
+          <label for="pw-view">Ваш пароль</label>
+          <input class="input" id="pw-view" type="password" name="password" required />
+        </div>
+        <div class="field">
+          <label for="totp-view">Код аутентификатора</label>
+          <input class="input" id="totp-view" name="totp" inputmode="numeric" required />
+        </div>
+      </div>
+      <button class="btn" type="submit">Выдать ссылку на просмотр</button>
+    </form>
+  </div>
+</div>
+
+<p class="marker"><span class="marker-ord">!</span> Удаление контура</p>
+<div class="panel panel-danger">
+  <div class="panel-body">
+    {{if .Data.Deleting}}
+    <p class="hint">
+      Удаление запланировано. Хаб выполнит его при ближайшей синхронизации и
+      подтвердит — до тех пор операция считается незаконченной.
+    </p>
+    {{else}}
+    <p class="hint">
+      Будут удалены экраны, кампании, партнёры, ролики и учётные записи клиента.
+      <b>Журнал событий и лицензии останутся:</b> журнал — единственное, что
+      ответит на вопрос «что там было», а лицензии отзываются отдельно и
+      продолжат действовать. Экраны клиента продолжат играть последний
+      применённый план.
+    </p>
+    <p class="hint">Восстановления нет — выгрузить данные перед удалением нечем.</p>
+    <form method="post" action="/client/{{$c.ID}}/delete">
+      <input type="hidden" name="csrf" value="{{.CSRF}}" />
+      <div class="field">
+        <label for="del-name">Введите название клиента для подтверждения</label>
+        <input class="input" id="del-name" name="name" required placeholder="{{$c.Name}}" autocomplete="off" />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="pw-del">Ваш пароль</label>
+          <input class="input" id="pw-del" type="password" name="password" required />
+        </div>
+        <div class="field">
+          <label for="totp-del">Код аутентификатора</label>
+          <input class="input" id="totp-del" name="totp" inputmode="numeric" required />
+        </div>
+      </div>
+      <button class="btn btn-danger" type="submit">Удалить контур клиента</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+{{end}}

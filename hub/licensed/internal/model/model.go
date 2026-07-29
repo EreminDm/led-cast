@@ -49,10 +49,14 @@ const (
 
 // Client — кому продано (§9.1). Не удаляется: за клиентом висит история.
 type Client struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Contact   string `json:"contact"`
-	Note      string `json:"note"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Contact string `json:"contact"`
+	Note    string `json:"note"`
+	// TenantUID — идентификатор контура в хабе (t_…, spec_18 §4.1). Пусто
+	// только до первого открытия базы новым бинарём: EnsureTenantUIDs
+	// проставляет его всем существующим клиентам.
+	TenantUID string `json:"tenantUid"`
 	CreatedAt string `json:"createdAt"`
 	Archived  bool   `json:"archived"`
 }
@@ -118,4 +122,69 @@ type Event struct {
 	InstanceID string `json:"instanceId,omitempty"`
 	Actor      string `json:"actor,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+}
+
+// --- Доступ клиентов в хаб (spec_18) ---
+
+// Роли клиента в хабе (spec_18 §4.3). Дублируются здесь намеренно: суперадминка
+// и хаб — разные Go-модули, зависимости между ними нет.
+const (
+	RoleAdmin    = "admin"
+	RoleOperator = "operator"
+	RoleViewer   = "viewer"
+)
+
+// Статусы учётной записи.
+const (
+	AccountActive   = "active"
+	AccountDisabled = "disabled"
+)
+
+// Виды событий доступа (spec_18 §11.4).
+const (
+	EventHubUserCreated     = "hub_user_created"
+	EventHubUserReset       = "hub_user_reset"
+	EventHubUserDisabled    = "hub_user_disabled"
+	EventHubUserRoleChanged = "hub_user_role_changed"
+	EventTenantDeleteAsked  = "tenant_delete_requested"
+	EventTenantDeleted      = "tenant_deleted"
+	EventOwnerViewOpened    = "owner_view_opened"
+)
+
+// HubAccount — учётная запись входа клиента в хаб.
+//
+// Здесь только ЖИЗНЕННЫЙ ЦИКЛ. Постоянного пароля суперадминка не знает: его
+// задаёт клиент в хабе, и хэш живёт там (spec_18 §5.2). TempHash — хэш
+// временного пароля, который применится в хабе при росте PwEpoch.
+type HubAccount struct {
+	ID        string `json:"id"`
+	ClientID  int64  `json:"clientId"`
+	Login     string `json:"login"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`
+	PwEpoch   int64  `json:"pwEpoch"`
+	TempHash  string `json:"tempHash"`
+	Note      string `json:"note"`
+	CreatedAt string `json:"createdAt"`
+	Rev       int64  `json:"rev"`
+}
+
+// HubLocalAccount — учётка, заведённая админом клиента в самом хабе (§9.3).
+// Суперадминка её не чеканила, но обязана видеть: иначе у владельца слепое
+// пятно на часть людей с доступом к контуру.
+type HubLocalAccount struct {
+	HubID       string `json:"hubId"`
+	ID          string `json:"id"`
+	ClientID    int64  `json:"clientId"`
+	Login       string `json:"login"`
+	Role        string `json:"role"`
+	Status      string `json:"status"`
+	MustChange  bool   `json:"mustChange"`
+	LastLoginAt string `json:"lastLoginAt"`
+	SeenAt      string `json:"seenAt"`
+}
+
+// ValidRole сообщает, известна ли роль.
+func ValidRole(r string) bool {
+	return r == RoleAdmin || r == RoleOperator || r == RoleViewer
 }

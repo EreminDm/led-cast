@@ -324,6 +324,9 @@ func (s *server) showClients(w http.ResponseWriter, r *http.Request) {
 		model.Client
 		Keys      int
 		Conflicts int
+		// Accounts — сколько учёток заведено клиенту (spec_18 §9.1). Показывается
+		// в списке, чтобы «выдал ли я им доступ» не требовало открывать карточку.
+		Accounts int
 	}
 	rows := make([]clientRow, 0, len(clients))
 	for _, c := range clients {
@@ -336,6 +339,9 @@ func (s *server) showClients(w http.ResponseWriter, r *http.Request) {
 			if l.State == model.StateConflict {
 				row.Conflicts++
 			}
+		}
+		if accs, err := s.Store.ListHubAccounts(c.ID); err == nil {
+			row.Accounts = len(accs)
 		}
 		rows = append(rows, row)
 	}
