@@ -354,3 +354,62 @@ export interface WidgetTypeInfo {
   howTo: string;
   maxN: number;
 }
+
+// --- Многоклиентность и вход (spec_18) ---
+
+// Роли клиента (§4.3). Разделительная линия между admin и operator проведена
+// по СЕКРЕТАМ: provision и rotate-token отдают pull-токен экрана.
+export type Role = "admin" | "operator" | "viewer";
+
+export interface Tenant {
+  id: string;
+  name: string;
+  status: "active" | "suspended" | "deleted";
+  screenQuota: number; // -1 = ещё не известна (§9.5)
+  createdAt: string;
+}
+
+// Учётка. Секретов здесь нет и быть не может: password_hash и totp_secret
+// помечены на бэкенде json:"-" и наружу не уходят никогда.
+export interface TenantUser {
+  id: string;
+  tenantId: string;
+  login: string;
+  role: Role;
+  status: "active" | "disabled";
+  mustChange: boolean;
+  origin: "superadmin" | "tenant"; // кем заведена (§9.3)
+  totpEnabled: boolean;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+// Ответ /api/auth/me: кто я, в каком клиенте и CSRF для мутаций.
+export interface Me {
+  user: TenantUser;
+  tenant: Tenant;
+  csrf: string;
+  // Идёт ли просмотр контура от имени поставщика (spec_18 §10). Режим строго
+  // read-only, и человек обязан это видеть — отсюда плашка поверх интерфейса.
+  ownerView: boolean;
+}
+
+// Ответ на создание учётки. tempPassword показывается ОДИН РАЗ (§9.1).
+export interface NewUser {
+  id: string;
+  login: string;
+  role: Role;
+  tempPassword: string;
+}
+
+// Запись журнала (§7.5). Таблица append-only: правок и удалений не бывает.
+export interface HubEvent {
+  id: number;
+  at: string;
+  tenantId?: string;
+  userId?: string;
+  kind: string;
+  target?: string;
+  ip?: string;
+  detail?: string;
+}

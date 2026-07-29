@@ -1223,3 +1223,175 @@ body {
     margin-left: 2px;
   }
 }
+
+@layer components {
+  /* --- Экраны входа (spec_18 §7.1, §7.2) ---
+     Тот же словарь, что и во всей админке: графит, нулевой радиус, один
+     тёплый красный акцент. Отдельная страница без сайдбара: до входа
+     разделов не существует, и показывать их пустыми было бы ложью. */
+  .auth-page {
+    display: flex;
+    min-height: 100%;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    background: var(--bg);
+  }
+  .auth-card {
+    width: 100%;
+    max-width: 380px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    padding: 0 28px 28px;
+  }
+  .auth-brand {
+    padding: 22px 0 14px;
+  }
+  .auth-marker {
+    margin: 20px 0 18px;
+  }
+  .auth-lead {
+    margin: 0 0 18px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-soft);
+  }
+  /* Ошибка входа — акцентом, но без паники: неверный пароль это не авария. */
+  .auth-error {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--primary);
+  }
+  .auth-hint {
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    text-transform: none;
+  }
+  .auth-hint-bad {
+    margin: 6px 0 0;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--primary);
+  }
+  .auth-note {
+    margin: 18px 0 0;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+}
+
+@layer components {
+  /* --- Пользователи и журнал клиента (spec_18 §7.5, §9.3) --- */
+
+  /* Пометка у строки: «нужна смена пароля», «это вы». Не статус, а сноска —
+     поэтому мельче и тише основного текста. */
+  .u-flag {
+    display: block;
+    margin-top: 3px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--primary);
+  }
+  .u-note {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+
+  /* Временный пароль: показывается ОДИН раз, поэтому крупно и в рамке акцентом —
+     это единственный момент, когда его можно прочитать (§9.1). */
+  .onetime {
+    border: 1px solid var(--primary);
+    background: var(--surface);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .onetime-value {
+    font-family: var(--font-mono);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--text);
+    user-select: all;
+  }
+  .onetime-note {
+    margin: 0;
+    max-width: 60ch;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-soft);
+  }
+
+  /* Журнал: вид события моноширинным — это машинный словарь, не проза. */
+  .ev-kind {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--text-soft);
+  }
+  .ev-kind.is-warn {
+    color: var(--primary);
+  }
+}
+
+@layer components {
+  /* --- Шапка: кто вошёл и в каком клиенте (spec_18 §11.3) --- */
+  .whoami {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+  /* Имя клиента — самое важное здесь: оно отвечает на вопрос «где я». */
+  .whoami-tenant {
+    color: var(--text);
+    font-weight: 700;
+  }
+  .whoami-sep,
+  .whoami-user {
+    color: var(--text-soft);
+  }
+  .whoami-role {
+    color: var(--text-muted);
+  }
+  .whoami-out {
+    margin-left: 4px;
+  }
+}
+
+@layer components {
+  /* --- Режим наблюдения владельца (spec_18 §10) ---
+     Полоса поверх интерфейса, а не бейдж в углу: незаметное предупреждение о
+     том, что человек смотрит ЧУЖОЙ контур, равносильно его отсутствию. */
+  .owner-banner {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    background: var(--primary);
+    color: #fff;
+    padding: 7px 16px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .owner-banner b { font-weight: 700; }
+  /* Сдвигаем всё вниз ровно на высоту полосы: перекрывать шапку она не должна. */
+  .with-owner-banner { padding-top: 29px; }
+}

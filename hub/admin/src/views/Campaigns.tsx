@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, mediaUrl, parseApiError } from "../api";
+import { useCan } from "../role";
 import type {
   AlphaLayer,
   AlphaPlacement,
@@ -313,6 +314,8 @@ function CampaignList({
   onEdit: (c: Campaign) => void;
   onDelete: (id: string) => void;
 }) {
+  // Правки кампаний — операционка (spec_18 §8): наблюдателю только чтение.
+  const canOperate = useCan("operator");
   const [nameQ, setNameQ] = useState("");
   const [selPartners, setSelPartners] = useState<string[]>([]);
   const [selStatuses, setSelStatuses] = useState<string[]>([]);
@@ -347,9 +350,11 @@ function CampaignList({
       <div className="marker">
         Кампании{hasFilter ? ` · ${filtered.length} из ${campaigns.length}` : ` · ${String(campaigns.length).padStart(2, "0")}`}
         <span className="marker-ord">01</span>
-        <button className="btn-sky btn-lg marker-action" onClick={onNew}>
-          + Кампания
-        </button>
+        {canOperate && (
+          <button className="btn-sky btn-lg marker-action" onClick={onNew}>
+            + Кампания
+          </button>
+        )}
       </div>
 
       {/* Фильтры */}
@@ -421,12 +426,12 @@ function CampaignList({
                     className="whitespace-nowrap text-right"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {c.status !== "completed" && c.status !== "canceled" && (
+                    {canOperate && c.status !== "completed" && c.status !== "canceled" && (
                       <button className="btn-ghost mr-1" onClick={() => onEdit(c)}>
                         Изм.
                       </button>
                     )}
-                    {c.status !== "completed" && (
+                    {canOperate && c.status !== "completed" && (
                       <button className="btn-danger" onClick={() => c.id && onDelete(c.id)}>
                         ×
                       </button>

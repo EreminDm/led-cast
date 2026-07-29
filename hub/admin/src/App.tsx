@@ -1,24 +1,97 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
-import type { Player } from "./types";
+import { api, setAuthLostHandler, setCSRF, setPasswordChangeHandler } from "./api";
+import type { Me, Player, Role } from "./types";
 import { Players } from "./views/Players";
 import { Partners } from "./views/Partners";
 import { Campaigns } from "./views/Campaigns";
 import { Widgets } from "./views/Widgets";
 import { Sync } from "./views/Sync";
 import { Settings } from "./views/Settings";
+import { RoleProvider } from "./role";
+import { ChangePassword, Login } from "./views/Login";
+import { Users } from "./views/Users";
+import { Journal } from "./views/Journal";
 
 // Порядок вкладок = шаги алгоритма оператора (spec_6 §1.1) + Виджеты (spec_15 §8) +
-// Настройки (spec_7.1).
-const TABS = ["Экраны", "Партнёры", "Кампании", "Виджеты", "Раздача", "Настройки"] as const;
+// Настройки (spec_7.1) + разделы администратора клиента (spec_18 §11.3).
+const TABS = [
+  "Экраны", "Партнёры", "Кампании", "Виджеты", "Раздача", "Настройки",
+  "Пользователи", "Журнал",
+] as const;
 type Tab = (typeof TABS)[number];
+
+// Минимальная роль для раздела (spec_18 §8). Скрытие раздела — УДОБСТВО, а не
+// защита: сервер отвечает 403 независимо от того, что нарисовано в навигации.
+// Показывать вкладку, которая гарантированно ответит отказом, — значит врать.
+const TAB_ROLE: Partial<Record<Tab, Role>> = {
+  "Пользователи": "admin",
+  "Журнал": "admin",
+};
+
+// rank — старшинство ролей: admin > operator > viewer.
+const RANK: Record<Role, number> = { admin: 3, operator: 2, viewer: 1 };
+const allowed = (tab: Tab, role: Role) => RANK[role] >= RANK[TAB_ROLE[tab] ?? "viewer"];
 
 // Счётчик рядом с разделом. Ключ есть только у тех разделов, где число что-то значит;
 // у Раздачи и Настроек его нет и в макете (spec_16 T16.4).
 type CountKey = "Экраны" | "Партнёры" | "Кампании" | "Виджеты";
 type Counts = Partial<Record<CountKey, number>>;
 
+/** App — гейт входа поверх рабочего приложения (spec_18 §7).
+ *
+ *  Три состояния: не знаем (проверяем сессию), не вошли, надо сменить пароль.
+ *  Ни одно из них не показывает разделов: до входа их не существует, и рисовать
+ *  их пустыми было бы ложью о том, что данные загружаются. */
 export function App() {
+  // undefined = ещё не знаем, null = не вошли.
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [mustChange, setMustChange] = useState(false);
+
+  const loadMe = useCallback(async () => {
+    try {
+      const m = await api.me();
+      setCSRF(m.csrf);
+      setMe(m);
+      setMustChange(m.user.mustChange);
+    } catch {
+      setMe(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    // 401 в любом запросе — сессия кончилась. Это не сбой, а нормальный конец
+    // дня: показываем вход, а не «ошибку загрузки».
+    setAuthLostHandler(() => setMe(null));
+    setPasswordChangeHandler(() => setMustChange(true));
+    void loadMe();
+  }, [loadMe]);
+
+  if (me === undefined) return <div className="auth-page" />;
+  if (me === null) {
+    return (
+      <Login
+        onDone={(needChange) => {
+          setMustChange(needChange);
+          void loadMe();
+        }}
+      />
+    );
+  }
+  if (mustChange) {
+    return (
+      <ChangePassword
+        onDone={() => {
+          setMustChange(false);
+          void loadMe();
+        }}
+      />
+    );
+  }
+  return <Workspace me={me} onLogout={() => setMe(null)} />;
+}
+
+function Workspace({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const role = me.user.role;
   const hash = typeof location !== "undefined" ? location.hash : "";
   const autoNew = hash.startsWith("#new");
   // Диплинк «#new/p1,p5» — открыть создание кампании с преднабором экранов.
@@ -32,9 +105,15 @@ export function App() {
     if (hash.startsWith("#widgets")) return "Виджеты";
     if (hash.startsWith("#sync")) return "Раздача";
     if (hash.startsWith("#settings")) return "Настройки";
+    if (hash.startsWith("#users")) return "Пользователи";
+    if (hash.startsWith("#journal")) return "Журнал";
     return "Экраны";
   };
-  const [tab, setTab] = useState<Tab>(tabFromHash());
+  // Раздел из адреса может оказаться недоступен по роли — тогда открываем
+  // «Экраны». Иначе оператор, которому прислали ссылку на #users, упёрся бы в
+  // пустой экран с 403.
+  const initialTab = tabFromHash();
+  const [tab, setTab] = useState<Tab>(allowed(initialTab, role) ? initialTab : "Экраны");
   const [players, setPlayers] = useState<Player[]>([]);
   const [counts, setCounts] = useState<Counts>({});
   // Был ли хоть один удачный ответ. Без этого сайдбар на недоступном hub печатает
@@ -77,10 +156,15 @@ export function App() {
   }, [tab]);
 
   return (
-    <div className="flex min-h-full">
+    // Роль — в контекст: вьюхам она нужна, чтобы не показывать действия,
+    // которые сервер всё равно отклонит (spec_18 §8, см. role.tsx).
+    <RoleProvider value={role}>
+    <div className={`flex min-h-full${me.ownerView ? " with-owner-banner" : ""}`}>
+    {me.ownerView && <OwnerViewBanner tenant={me.tenant.name} />}
       <Sidebar
         tab={tab}
         onPick={setTab}
+        role={role}
         players={players}
         known={known}
         counts={known ? { ...counts, "Экраны": players.length } : counts}
@@ -89,6 +173,7 @@ export function App() {
         <div className="page-head">
           <span className="page-title">{tab}</span>
           <HubClock />
+          <WhoAmI me={me} onLogout={onLogout} />
         </div>
         <div className="seam" />
         <div className="min-w-0 flex-1 px-8 pb-12 pt-6">
@@ -98,11 +183,65 @@ export function App() {
           {tab === "Виджеты" && <Widgets />}
           {tab === "Раздача" && <Sync players={players} />}
           {tab === "Настройки" && <Settings />}
+          {tab === "Пользователи" && <Users meId={me.user.id} />}
+          {tab === "Журнал" && <Journal />}
         </div>
       </main>
     </div>
+    </RoleProvider>
   );
 }
+
+/** WhoAmI — кто вошёл и в каком клиенте (spec_18 §11.3).
+ *
+ *  Имя клиента в шапке обязательно: человек, работающий на двух клиентов,
+ *  получает две учётки (§4.2) и должен видеть, где он сейчас находится. Без
+ *  этого он однажды заведёт кампанию не тому. */
+/** OwnerViewBanner — плашка режима наблюдения (spec_18 §10).
+ *
+ *  Полоса поверх интерфейса, а не тост и не бейдж в углу: человек обязан
+ *  видеть, что он смотрит чужой контур и ничего изменить не может. Незаметное
+ *  предупреждение здесь равносильно его отсутствию. */
+function OwnerViewBanner({ tenant }: { tenant: string }) {
+  return (
+    <div className="owner-banner">
+      Просмотр контура <b>{tenant}</b> от имени поставщика. Изменения недоступны.
+      Клиент видит этот вход в своём журнале.
+    </div>
+  );
+}
+
+function WhoAmI({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <span className="whoami">
+      <span className="whoami-tenant">{me.tenant.name}</span>
+      <span className="whoami-sep">·</span>
+      <span className="whoami-user">{me.user.login}</span>
+      <span className="whoami-role">{ROLE_WORD[me.user.role]}</span>
+      <button
+        className="btn-ghost whoami-out"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await api.logout();
+          } finally {
+            onLogout();
+          }
+        }}
+      >
+        Выйти
+      </button>
+    </span>
+  );
+}
+
+const ROLE_WORD: Record<Role, string> = {
+  admin: "администратор",
+  operator: "оператор",
+  viewer: "наблюдатель",
+};
 
 // Часы хаба в шапке. Опрашиваются раз в 30 с, а не раз в секунду, как в Настройках:
 // здесь строка с точностью до минуты, секунды показывать нечего. Пока ответа нет —
@@ -141,17 +280,20 @@ function HubClock() {
 function Sidebar({
   tab,
   onPick,
+  role,
   players,
   known,
   counts,
 }: {
   tab: Tab;
   onPick: (t: Tab) => void;
+  role: Role;
   players: Player[];
   known: boolean;
   counts: Counts;
 }) {
   const online = players.filter((p) => p.status === "online").length;
+  const tabs = TABS.filter((t) => allowed(t, role));
 
   return (
     <aside className="sidebar">
@@ -166,7 +308,7 @@ function Sidebar({
 
       <div className="marker sidebar-marker">Разделы</div>
       <nav className="sidebar-nav">
-        {TABS.map((t, i) => (
+        {tabs.map((t, i) => (
           <button
             key={t}
             onClick={() => onPick(t)}

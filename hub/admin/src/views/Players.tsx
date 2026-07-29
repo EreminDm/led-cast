@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, parseApiError } from "../api";
+import { useCan } from "../role";
 import type { Player, PlayerBlock, PlayerStatus, PlayerZone, ProvisionBundle, ScreenBlock } from "../types";
 import { RES_PRESETS, resKey, resLabel } from "../resolutions";
 import { ScreenPreview } from "../ScreenPreview";
@@ -55,6 +56,10 @@ const BLANK: Player = {
 };
 
 export function Players({ players, refresh }: { players: Player[]; refresh: () => void }) {
+  // Роль решает, какие действия вообще показывать (spec_18 §8, role.tsx):
+  // реестр экранов и их секреты — admin, операционка — operator.
+  const canManage = useCan("admin");
+  const canOperate = useCan("operator");
   const [editing, setEditing] = useState<Player | null>(null);
   const [config, setConfig] = useState<Player | null>(null); // pull-плеер для конфиг-бандла (spec_7.9)
   const [err, setErr] = useState("");
@@ -75,9 +80,11 @@ export function Players({ players, refresh }: { players: Player[]; refresh: () =
       <section>
         <div className="marker">
           Реестр экранов<span className="marker-ord">01</span>
-          <button className="btn-sky btn-lg marker-action" onClick={() => setEditing({ ...BLANK })}>
-            + Экран
-          </button>
+          {canManage && (
+            <button className="btn-sky btn-lg marker-action" onClick={() => setEditing({ ...BLANK })}>
+              + Экран
+            </button>
+          )}
         </div>
         {err && <div className="alert mb-4">{err}</div>}
         <div className="table-box">
@@ -119,24 +126,34 @@ export function Players({ players, refresh }: { players: Player[]; refresh: () =
                     <LicenseBadge player={p} />
                   </td>
                   <td className="whitespace-nowrap text-right">
+                    {/* Конфиг отдаёт pull-токен, NATS-креды и лицензионный ключ
+                        (§8) — только admin. Пинг — операционка. */}
                     {(p.mode ?? "push") === "pull" ? (
-                      <button className="btn-ghost mr-1" onClick={() => setConfig(p)} title="Конфиг для плеера (spec_7.9)">
-                        Конфиг
-                      </button>
+                      canManage && (
+                        <button className="btn-ghost mr-1" onClick={() => setConfig(p)} title="Конфиг для плеера (spec_7.9)">
+                          Конфиг
+                        </button>
+                      )
                     ) : (
-                      <button className="btn-ghost mr-1" disabled={busy === p.id} onClick={() => run(async () => { setBusy(p.id); await api.pingPlayer(p.id); setBusy(""); })}>
-                        {busy === p.id ? "…" : "Пинг"}
-                      </button>
+                      canOperate && (
+                        <button className="btn-ghost mr-1" disabled={busy === p.id} onClick={() => run(async () => { setBusy(p.id); await api.pingPlayer(p.id); setBusy(""); })}>
+                          {busy === p.id ? "…" : "Пинг"}
+                        </button>
+                      )
                     )}
-                    <button className="btn-ghost mr-1" onClick={() => setEditing(p)}>
-                      Изм.
-                    </button>
-                    <button
-                      className="btn-danger"
-                      onClick={() => confirm(`Удалить экран ${p.id}?`) && run(() => api.deletePlayer(p.id))}
-                    >
-                      ×
-                    </button>
+                    {canManage && (
+                      <>
+                        <button className="btn-ghost mr-1" onClick={() => setEditing(p)}>
+                          Изм.
+                        </button>
+                        <button
+                          className="btn-danger"
+                          onClick={() => confirm(`Удалить экран ${p.id}?`) && run(() => api.deletePlayer(p.id))}
+                        >
+                          ×
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}

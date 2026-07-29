@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
+import { useCan } from "../role";
 import { fmtAge, fmtBytes, fmtDur } from "../format";
 import type { CalDay, CalSlot, Player, PlayerCalendar, RuntimeView, SyncState, SyncStatus } from "../types";
 
 export function Sync({ players }: { players: Player[] }) {
+  // Раздача — операционка (spec_18 §8): наблюдателю кнопок не показываем.
+  const canOperate = useCan("operator");
   const [states, setStates] = useState<Record<string, SyncState>>({});
   const [runtime, setRuntime] = useState<Record<string, RuntimeView>>({});
   const [busy, setBusy] = useState("");
@@ -54,9 +57,11 @@ export function Sync({ players }: { players: Player[] }) {
       <div className="marker">
         Раздача и рантайм парка · {String(players.length).padStart(2, "0")}
         <span className="marker-ord">01</span>
-        <button className="btn-sky btn-lg marker-action" disabled={busy === "*"} onClick={syncAll}>
-          {busy === "*" ? "Раздаю…" : "Раздать push-парк"}
-        </button>
+        {canOperate && (
+          <button className="btn-sky btn-lg marker-action" disabled={busy === "*"} onClick={syncAll}>
+            {busy === "*" ? "Раздаю…" : "Раздать push-парк"}
+          </button>
+        )}
       </div>
       {err && <div className="alert mb-4">{err}</div>}
       <p className="lede mb-4">Клик по строке экрана — плейлист на неделю и статусы загрузки слотов.</p>
@@ -111,9 +116,11 @@ export function Sync({ players }: { players: Player[] }) {
                     {pull ? (
                       <span className="text-[11px] text-[var(--text-soft)]">сам тянет</span>
                     ) : (
-                      <button className="btn-ghost" disabled={busy === p.id} onClick={() => syncOne(p.id)}>
-                        {busy === p.id ? "…" : "Раздать"}
-                      </button>
+                      canOperate && (
+                        <button className="btn-ghost" disabled={busy === p.id} onClick={() => syncOne(p.id)}>
+                          {busy === p.id ? "…" : "Раздать"}
+                        </button>
+                      )
                     )}
                   </td>
                 </tr>

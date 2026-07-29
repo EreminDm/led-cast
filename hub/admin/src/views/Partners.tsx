@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, mediaUrl, parseApiError } from "../api";
+import { useCan } from "../role";
 import type { Asset, Partner } from "../types";
 import { Field } from "./Players";
 
@@ -10,6 +11,8 @@ const LEGACY = "__legacy__";
 // Раздел «Партнёры» (spec_6 §9.1, шаг 2 алгоритма): сверху создание партнёра,
 // ниже три колонки — партнёры / ролики выбранного / предпросмотр кликнутого.
 export function Partners() {
+  // Партнёры и медиатека — операционка (spec_18 §8): наблюдатель только смотрит.
+  const canOperate = useCan("operator");
   const [partners, setPartners] = useState<Partner[]>([]);
   const [selected, setSelected] = useState("");
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -82,16 +85,19 @@ export function Partners() {
 
   return (
     <div className="space-y-6">
-      {/* Шаг 1: создать партнёра */}
-      <CreatePartner
-        onCreate={(p) =>
-          run(async () => {
-            await api.savePartner(p);
-            await refreshPartners();
-            setSelected(p.id);
-          })
-        }
-      />
+      {/* Шаг 1: создать партнёра. Наблюдателю формы не показываем — сервер
+          всё равно ответит 403 (spec_18 §8). */}
+      {canOperate && (
+        <CreatePartner
+          onCreate={(p) =>
+            run(async () => {
+              await api.savePartner(p);
+              await refreshPartners();
+              setSelected(p.id);
+            })
+          }
+        />
+      )}
       {err && <div className="alert">{err}</div>}
 
       {/* Шаг 2: работа с существующими — партнёры / ролики / предпросмотр */}
@@ -113,6 +119,7 @@ export function Partners() {
                 <span className="min-w-0 flex-1 truncate text-[13px]">
                   {p.name} <span className="font-mono text-[11px] text-[var(--text-soft)]">{p.id}</span>
                 </span>
+                {canOperate && (
                 <button
                   className="btn-danger shrink-0"
                   title="Удалить (только без роликов и кампаний)"
@@ -126,6 +133,7 @@ export function Partners() {
                 >
                   ×
                 </button>
+                )}
               </div>
             ))}
             {legacyCount > 0 && (
@@ -146,10 +154,12 @@ export function Partners() {
             <h2 className="min-w-0 flex-1 truncate">
               Ролики {selected === LEGACY ? "· без партнёра" : current ? `· ${current.name}` : ""} · {String(assets.length).padStart(2, "0")}
             </h2>
-            <label className={`btn-sky cursor-pointer ${!selected || selected === LEGACY || busy ? "opacity-60 pointer-events-none" : ""}`}>
-              {busy ? "Загрузка…" : "+ Ролик"}
-              <input type="file" className="hidden" multiple onChange={(e) => upload(e.target.files)} />
-            </label>
+            {canOperate && (
+              <label className={`btn-sky cursor-pointer ${!selected || selected === LEGACY || busy ? "opacity-60 pointer-events-none" : ""}`}>
+                {busy ? "Загрузка…" : "+ Ролик"}
+                <input type="file" className="hidden" multiple onChange={(e) => upload(e.target.files)} />
+              </label>
+            )}
           </div>
           <div className="max-h-96 overflow-y-auto">
             {assets.map((a) => (
@@ -168,6 +178,7 @@ export function Partners() {
                 </span>
                 <span className="chip shrink-0">{a.kind}</span>
                 <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-[var(--text-muted)]">{a.durSec}с</span>
+                {canOperate && (
                 <button
                   className="btn-danger shrink-0"
                   title="Удалить (если не занят кампаниями)"
@@ -182,6 +193,7 @@ export function Partners() {
                 >
                   ×
                 </button>
+                )}
               </div>
             ))}
             {assets.length === 0 && (

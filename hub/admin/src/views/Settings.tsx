@@ -22,9 +22,7 @@ export function Settings() {
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
   const [planHorizonDays, setPlanHorizonDays] = useState(8);
   const [time, setTime] = useState<HubTime | null>(null);
-  const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
-  const [ok, setOk] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -61,28 +59,10 @@ export function Settings() {
     };
   }, []);
 
-  async function save() {
-    setSaving(true);
-    setErr("");
-    setOk(false);
-    try {
-      const saved = await api.saveSettings({
-        tz,
-        clockOffsetSec: offsetSec,
-        publicBaseUrl,
-        planHorizonDays,
-      });
-      setTz(saved.tz);
-      setOffsetSec(saved.clockOffsetSec);
-      setPublicBaseUrl(saved.publicBaseUrl);
-      setPlanHorizonDays(saved.planHorizonDays);
-      setOk(true);
-      setTimeout(() => setOk(false), 2000);
-    } catch (e) {
-      setErr(String(e));
-    }
-    setSaving(false);
-  }
+  // Сохранения здесь больше нет: настройки парка общие на весь хаб и
+  // принадлежат владельцу (spec_18 §8.1). Форма осталась как СПРАВКА — оператору
+  // полезно видеть TZ парка и горизонт плана, по которым живут его экраны.
+  // Держать кнопку, которая всегда отвечает 403, значит обещать несбыточное.
 
   // Пин на абсолютное HH:MM: offset = желаемое − системное «сейчас».
   function pinToLocalTime(hhmm: string) {
@@ -132,6 +112,7 @@ export function Settings() {
           <span className="label">Таймзона парка (IANA)</span>
           <input
             className="input font-mono"
+            readOnly
             list="tz-list"
             value={tz}
             onChange={(e) => setTz(e.target.value)}
@@ -149,6 +130,7 @@ export function Settings() {
           <input
             type="number"
             className="input font-mono tabular-nums"
+            readOnly
             value={offsetSec}
             onChange={(e) => setOffsetSec(Math.trunc(Number(e.target.value) || 0))}
           />
@@ -162,6 +144,7 @@ export function Settings() {
           <input
             type="time"
             className="input font-mono w-40"
+            readOnly
             onChange={(e) => pinToLocalTime(e.target.value)}
           />
           <span className="hint block">пересчитает коррекцию в секундах</span>
@@ -176,6 +159,7 @@ export function Settings() {
             <span className="label">Публичный URL hub</span>
             <input
               className="input font-mono"
+              readOnly
               value={publicBaseUrl}
               onChange={(e) => setPublicBaseUrl(e.target.value)}
               placeholder="https://hub.example.com"
@@ -192,6 +176,7 @@ export function Settings() {
               min={1}
               max={31}
               className="input font-mono tabular-nums"
+              readOnly
               value={planHorizonDays}
               onChange={(e) => setPlanHorizonDays(Math.trunc(Number(e.target.value) || 8))}
             />
@@ -199,13 +184,14 @@ export function Settings() {
           </label>
         </div>
 
-        <div className="flex items-center gap-3.5 pt-8">
-          <button className="btn-sky btn-lg" disabled={saving} onClick={save}>
-            {saving ? "Сохраняю…" : "Сохранить"}
-          </button>
-          {ok && <span className="text-[11px] text-[var(--success)]">сохранено</span>}
-          {err && <span className="text-[11px] text-[var(--danger)] break-all">{err}</span>}
-        </div>
+        {/* Настройки парка общие на весь хаб и клиенту НЕ принадлежат
+            (spec_18 §8.1): ни одного ключа, который он вправе менять, здесь
+            нет. Сервер отвечает 403 всем, включая admin клиента. Показываем
+            это прямо, а не кнопкой, которая всегда откажет. */}
+        <p className="hint pt-6">
+          Настройки парка задаёт поставщик — они общие для всех клиентов хаба.
+        </p>
+        {err && <div className="alert mt-4">{err}</div>}
       </div>
     </section>
   );
