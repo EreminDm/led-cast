@@ -15,26 +15,30 @@ import (
 )
 
 // Distributor оркестрирует раздачу.
+//
+// Хранилища в себе НЕ держит: область видимости приезжает параметром на каждый
+// вызов (spec_18 §6.2). Иначе распределитель стал бы дырой в изоляции — один
+// объект на весь процесс, видящий весь парк независимо от того, кто нажал
+// кнопку.
 type Distributor struct {
-	store    *store.Store
 	mediaDir string
 	logger   *slog.Logger
 }
 
-func New(st *store.Store, mediaDir string, logger *slog.Logger) *Distributor {
-	return &Distributor{store: st, mediaDir: mediaDir, logger: logger}
+func New(mediaDir string, logger *slog.Logger) *Distributor {
+	return &Distributor{mediaDir: mediaDir, logger: logger}
 }
 
 // SyncPlayer раскатывает плейлист плеера на date. Обновляет и возвращает sync_state.
-func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) model.SyncState {
+func (d *Distributor) SyncPlayer(ctx context.Context, sc *store.Scoped, playerID, date string) model.SyncState {
 	fail := func(reason string) model.SyncState {
 		st := model.SyncState{PlayerID: playerID, Day: date, Status: model.SyncFailed, Reason: reason}
-		_ = d.store.SetSyncState(st)
+		_ = sc.SetSyncState(st)
 		d.logger.Warn("sync failed", "player", playerID, "reason", reason)
 		return st
 	}
 
-	p, err := d.store.GetPlayer(playerID)
+	p, err := sc.GetPlayer(playerID)
 	if err != nil {
 		return fail("player not in registry")
 	}
@@ -43,13 +47,13 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 	if p.Mode == model.PlayerModePull {
 		return model.SyncState{PlayerID: playerID, Day: date, Status: model.SyncSkipped, Reason: "pull-режим (раздаётся через /plan)"}
 	}
-	_ = d.store.SetSyncState(model.SyncState{PlayerID: playerID, Day: date, Status: model.SyncSyncing})
+	_ = sc.SetSyncState(model.SyncState{PlayerID: playerID, Day: date, Status: model.SyncSyncing})
 	if p.BaseURL == "" {
 		return fail("player has no baseURL")
 	}
 	cli := playerapi.New(p.BaseURL, p.APIToken)
 
-	pl, err := d.store.CompilePlaylist(playerID, date)
+	pl, err := sc.CompilePlaylist(playerID, date)
 	if err != nil {
 		return fail("compile: " + err.Error())
 	}
@@ -71,13 +75,13 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 		if _, done := idmap[hubAssetID]; done {
 			return nil
 		}
-		if pid, found, err := d.store.PlayerAssetID(playerID, hubAssetID); err != nil {
+		if pid, found, err := sc.PlayerAssetID(playerID, hubAssetID); err != nil {
 			return err
 		} else if found {
 			idmap[hubAssetID] = pid
 			return nil
 		}
-		a, err := d.store.GetAsset(hubAssetID)
+		a, err := sc.GetAsset(hubAssetID)
 		if err != nil {
 			return fmt.Errorf("hub asset %s: %w", hubAssetID, err)
 		}
@@ -86,7 +90,7 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 		if err != nil {
 			return fmt.Errorf("push %s: %w", a.Name, err)
 		}
-		if err := d.store.SavePlayerAsset(playerID, hubAssetID, pid, a.SHA256); err != nil {
+		if err := sc.SavePlayerAsset(playerID, hubAssetID, pid, a.SHA256); err != nil {
 			return err
 		}
 		idmap[hubAssetID] = pid
@@ -166,12 +170,12 @@ func (d *Distributor) SyncPlayer(ctx context.Context, playerID, date string) mod
 			campaignIDs = append(campaignIDs, it.CampaignID)
 		}
 	}
-	if err := d.store.MarkCampaignsActive(campaignIDs); err != nil {
+	if err := sc.MarkCampaignsActive(campaignIDs); err != nil {
 		d.logger.Warn("mark campaigns active failed", "err", err)
 	}
 
 	st := model.SyncState{PlayerID: playerID, Day: date, Status: model.SyncSynced, Items: len(pl.Items)}
-	_ = d.store.SetSyncState(st)
+	_ = sc.SetSyncState(st)
 	d.logger.Info("sync ok", "player", playerID, "date", date, "items", len(pl.Items), "zone", adZone)
 	return st
 }
@@ -306,13 +310,16 @@ func toQuadDTOs(qs []model.Quad) []playerapi.QuadDTO {
 	return out
 }
 
-// SyncAll раскатывает всех плееров реестра на date.
+// SyncAll раскатывает парк КЛИЕНТА на date.
 // Перед раздачей переводит истёкшие active-кампании в completed (spec_6 §4.2).
-func (d *Distributor) SyncAll(ctx context.Context, date string) []model.SyncState {
-	if err := d.store.MarkCampaignsCompleted(date); err != nil {
+//
+// Именно парк клиента, а не весь физический парк (spec_18 §6.6.1): кнопки,
+// действующей на все экраны хаба, у клиента не существует ни при какой роли.
+func (d *Distributor) SyncAll(ctx context.Context, sc *store.Scoped, date string) []model.SyncState {
+	if err := sc.MarkCampaignsCompleted(date); err != nil {
 		d.logger.Warn("sync all: mark completed failed", "err", err)
 	}
-	players, err := d.store.ListPlayers()
+	players, err := sc.ListPlayers()
 	if err != nil {
 		d.logger.Warn("sync all: list players failed", "err", err)
 		return nil
@@ -322,14 +329,14 @@ func (d *Distributor) SyncAll(ctx context.Context, date string) []model.SyncStat
 		if p.Mode == model.PlayerModePull {
 			continue // pull-плеер сам забирает план (spec_7.2); push-раздача его не трогает
 		}
-		out = append(out, d.SyncPlayer(ctx, p.ID, date))
+		out = append(out, d.SyncPlayer(ctx, sc, p.ID, date))
 	}
 	return out
 }
 
 // SyncPlayers раскатывает подмножество плееров (триггер по изменению кампании).
-func (d *Distributor) SyncPlayers(ctx context.Context, playerIDs []string, date string) {
+func (d *Distributor) SyncPlayers(ctx context.Context, sc *store.Scoped, playerIDs []string, date string) {
 	for _, id := range playerIDs {
-		d.SyncPlayer(ctx, id, date)
+		d.SyncPlayer(ctx, sc, id, date)
 	}
 }

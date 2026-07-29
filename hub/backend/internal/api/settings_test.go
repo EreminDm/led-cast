@@ -23,7 +23,8 @@ func newTimeServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatalf("clock: %v", err)
 	}
-	return Router(Deps{Store: st, Clock: clk, APIToken: "tok"})
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{Clock: clk, APIToken: "tok"}))
 }
 
 func TestTimeEndpoint(t *testing.T) {
@@ -47,9 +48,10 @@ func TestTimeEndpoint(t *testing.T) {
 func TestSettingsPutFlow(t *testing.T) {
 	h := newTimeServer(t)
 
-	// Без токена — 401.
-	if w := do(t, h, "PUT", "/api/settings", "", `{"tz":"UTC"}`); w.Code != 401 {
-		t.Fatalf("PUT without token: %d", w.Code)
+	// Настройки парка клиенту не принадлежат (spec_18 §8.1): даже admin
+	// клиента их не меняет — только владелец, своим токеном.
+	if w := do(t, h, "PUT", "/api/settings", "", `{"tz":"UTC"}`); w.Code != 403 {
+		t.Fatalf("PUT без токена владельца: %d", w.Code)
 	}
 
 	// Валидный PUT меняет tz+offset, /api/time отражает.

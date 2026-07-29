@@ -148,3 +148,128 @@ func HumanReason(verdict string) string {
 		return "нет данных"
 	}
 }
+
+// --- Синхронизация учёток и состояния клиентов (spec_18 §5.3) ---
+
+// LocalAccount — учётка, заведённая админом клиента в самом хабе (§9.3).
+// Уезжает в суперадминку росписью: владелец обязан видеть всех, у кого есть
+// доступ к контуру, включая тех, кого он не заводил.
+type LocalAccount struct {
+	ID          string `json:"id"`
+	TenantUID   string `json:"tenantUid"`
+	Login       string `json:"login"`
+	Role        string `json:"role"`
+	Status      string `json:"status"`
+	MustChange  bool   `json:"mustChange"`
+	LastLoginAt string `json:"lastLoginAt"`
+}
+
+// SyncRequest — что хаб приносит с собой.
+type SyncRequest struct {
+	HubID string `json:"hubId"`
+	// Since — последняя применённая ревизия. Счётчик, а не время: часы могут
+	// прыгнуть назад, и тогда изменения потерялись бы навсегда.
+	Since   int64          `json:"since"`
+	Local   []LocalAccount `json:"local"`
+	Deleted []string       `json:"deleted"` // контуры, удаление которых уже выполнено (§9.6)
+}
+
+// TenantState — состояние клиента с точки зрения суперадминки.
+type TenantState struct {
+	UID    string `json:"uid"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // active | suspended | deleted
+	// ScreenQuota — число активных лицензий клиента (§9.5).
+	ScreenQuota int `json:"screenQuota"`
+}
+
+// AccountState — учётка из суперадминки.
+type AccountState struct {
+	ID        string `json:"id"`
+	TenantUID string `json:"tenantUid"`
+	Login     string `json:"login"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`
+	PwEpoch   int64  `json:"pwEpoch"`
+	// TempHash применяется, ТОЛЬКО когда PwEpoch вырос (§5.2). Иначе временный
+	// пароль переприменялся бы и молча возвращал старый секрет в строй.
+	TempHash string `json:"tempHash"`
+	Rev      int64  `json:"rev"`
+}
+
+// SyncResponse — что суперадминка отдала в ответ.
+type SyncResponse struct {
+	Rev      int64          `json:"rev"`
+	Tenants  []TenantState  `json:"tenants"`
+	Accounts []AccountState `json:"accounts"`
+}
+
+// SyncAccounts обменивается состоянием с суперадминкой.
+func (c *Client) SyncAccounts(ctx context.Context, req SyncRequest) (SyncResponse, error) {
+	if !c.Enabled() {
+		return SyncResponse{}, fmt.Errorf("licensed: сервис не сконфигурирован (LICENSED_URL)")
+	}
+	req.HubID = c.HubID
+	body, err := json.Marshal(req)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/accounts/sync",
+		bytes.NewReader(body))
+	if err != nil {
+		return SyncResponse{}, err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	if c.Token != "" {
+		r.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.HTTP.Do(r)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return SyncResponse{}, fmt.Errorf("licensed: синхронизация вернула статус %d", resp.StatusCode)
+	}
+	var out SyncResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return SyncResponse{}, err
+	}
+	return out, nil
+}
+
+// RedeemOwnerView гасит билет на просмотр контура и возвращает клиента
+// (spec_18 §10). Направление то же: хаб спрашивает, сервис отвечает.
+func (c *Client) RedeemOwnerView(ctx context.Context, token string) (string, error) {
+	if !c.Enabled() {
+		return "", fmt.Errorf("licensed: сервис не сконфигурирован (LICENSED_URL)")
+	}
+	body, err := json.Marshal(map[string]string{"token": token})
+	if err != nil {
+		return "", err
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.BaseURL+"/v1/owner-view/redeem", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	if c.Token != "" {
+		r.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	resp, err := c.HTTP.Do(r)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("licensed: билет отклонён (статус %d)", resp.StatusCode)
+	}
+	var out struct {
+		TenantUID string `json:"tenantUid"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	return out.TenantUID, nil
+}

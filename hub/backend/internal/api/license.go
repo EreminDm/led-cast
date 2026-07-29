@@ -24,8 +24,12 @@ import (
 // Живёт под тем же requirePlayerAuth, что /plan и /report: плеер предъявляет
 // свой pull-токен, ничего нового провижинить не нужно.
 func (s *server) serveLicense(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	p, err := s.d.Store.GetPlayer(id)
+	p, err := sc.GetPlayer(id)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return

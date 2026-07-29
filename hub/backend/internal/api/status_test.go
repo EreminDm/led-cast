@@ -26,7 +26,7 @@ func TestCampaignStatusLifecycle(t *testing.T) {
 	}
 
 	// Система перевела в active (раздача) — апдейт кампании статус не сбрасывает.
-	if err := st.MarkCampaignsActive([]string{"cmp-s"}); err != nil {
+	if err := scopedOf(st).MarkCampaignsActive([]string{"cmp-s"}); err != nil {
 		t.Fatal(err)
 	}
 	rr = do(t, h, "PUT", "/api/campaigns/cmp-s", "", `{"id":"cmp-s","name":"S2","startDate":"2026-07-10","endDate":"2026-07-11","status":"draft","targets":[{"playerId":"p1"}]}`)
@@ -38,13 +38,13 @@ func TestCampaignStatusLifecycle(t *testing.T) {
 	}
 
 	// MarkCampaignsActive не трогает не-scheduled (идемпотентность/чужие статусы).
-	if err := st.SetCampaignStatus("cmp-s", model.CampaignCanceled); err != nil {
+	if err := scopedOf(st).SetCampaignStatus("cmp-s", model.CampaignCanceled); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.MarkCampaignsActive([]string{"cmp-s"}); err != nil {
+	if err := scopedOf(st).MarkCampaignsActive([]string{"cmp-s"}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := st.GetCampaign("cmp-s")
+	got, _ := scopedOf(st).GetCampaign("cmp-s")
 	if got.Status != model.CampaignCanceled {
 		t.Fatalf("canceled must stay canceled, got %q", got.Status)
 	}
@@ -62,40 +62,40 @@ func TestCampaignCompleted(t *testing.T) {
 	}
 
 	// Создаём кампанию с endDate в прошлом и сразу ставим active (обходим API-слой напрямую).
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "cmp-exp", Name: "Expired", StartDate: "2026-06-01", EndDate: "2026-06-30",
 		Status:  model.CampaignScheduled,
 		Targets: []model.CampaignTarget{{PlayerID: "ghost", SlotPos: 1, Date: "2026-06-01"}},
 	}))
-	must(st.MarkCampaignsActive([]string{"cmp-exp"}))
+	must(scopedOf(st).MarkCampaignsActive([]string{"cmp-exp"}))
 
-	c, err := st.GetCampaign("cmp-exp")
+	c, err := scopedOf(st).GetCampaign("cmp-exp")
 	must(err)
 	if c.Status != model.CampaignActive {
 		t.Fatalf("precondition: expected active, got %q", c.Status)
 	}
 
 	// Суточный ролловер с датой после endDate.
-	must(st.MarkCampaignsCompleted("2026-07-01"))
+	must(scopedOf(st).MarkCampaignsCompleted("2026-07-01"))
 
-	c, err = st.GetCampaign("cmp-exp")
+	c, err = scopedOf(st).GetCampaign("cmp-exp")
 	must(err)
 	if c.Status != model.CampaignCompleted {
 		t.Fatalf("expected completed after rollover, got %q", c.Status)
 	}
 
 	// scheduled с истёкшим endDate тоже → completed (не может выйти в эфир).
-	must(st.SetCampaignStatus("cmp-exp", model.CampaignScheduled))
-	must(st.MarkCampaignsCompleted("2026-07-02"))
-	c, _ = st.GetCampaign("cmp-exp")
+	must(scopedOf(st).SetCampaignStatus("cmp-exp", model.CampaignScheduled))
+	must(scopedOf(st).MarkCampaignsCompleted("2026-07-02"))
+	c, _ = scopedOf(st).GetCampaign("cmp-exp")
 	if c.Status != model.CampaignCompleted {
 		t.Fatalf("expired scheduled must become completed, got %q", c.Status)
 	}
 
 	// canceled не трогает.
-	must(st.SetCampaignStatus("cmp-exp", model.CampaignCanceled))
-	must(st.MarkCampaignsCompleted("2026-07-03"))
-	c, _ = st.GetCampaign("cmp-exp")
+	must(scopedOf(st).SetCampaignStatus("cmp-exp", model.CampaignCanceled))
+	must(scopedOf(st).MarkCampaignsCompleted("2026-07-03"))
+	c, _ = scopedOf(st).GetCampaign("cmp-exp")
 	if c.Status != model.CampaignCanceled {
 		t.Fatalf("canceled must stay canceled, got %q", c.Status)
 	}

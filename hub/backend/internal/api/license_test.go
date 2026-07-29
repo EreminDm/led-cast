@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"ledcasthub/internal/auth"
 	"ledcasthub/internal/hubclock"
 	"ledcasthub/internal/licensedclient"
 	"ledcasthub/internal/model"
@@ -40,7 +41,7 @@ func newLicRig(t *testing.T, licensedHandler http.HandlerFunc) *licRig {
 		ID: licPlayerID, Name: "Экран", Mode: model.PlayerModePull,
 		PullToken: "player-secret", LicenseKey: "LC-AAAAA-BBBBB-CCCCC",
 	}
-	if err := db.SavePlayer(p); err != nil {
+	if err := scopedOf(db).SavePlayer(p); err != nil {
 		t.Fatal(err)
 	}
 
@@ -59,9 +60,10 @@ func newLicRig(t *testing.T, licensedHandler http.HandlerFunc) *licRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rig.srv = httptest.NewServer(Router(Deps{
-		Store: db, Clock: clock, Licensed: client, Version: "test",
-	}))
+	seedAdminSession(t, db)
+	rig.srv = httptest.NewServer(Router(withAuth(db, Deps{
+		Clock: clock, Licensed: client, Version: "test",
+	})))
 	t.Cleanup(rig.srv.Close)
 	return rig
 }
@@ -139,7 +141,7 @@ func TestHeartbeatRelayed(t *testing.T) {
 		t.Errorf("аренда не доехала: %s", body)
 	}
 
-	p, err := r.store.GetPlayer(licPlayerID)
+	p, err := scopedOf(r.store).GetPlayer(licPlayerID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +226,7 @@ func TestLicensedOutageDoesNotStopPlans(t *testing.T) {
 		t.Fatalf("хартбит: код %d, ждали 503", code)
 	}
 	// Прежний вердикт не затёрт — экран продолжает получать планы.
-	p, _ := r.store.GetPlayer(licPlayerID)
+	p, _ := scopedOf(r.store).GetPlayer(licPlayerID)
 	if p.LicenseState != licensedclient.VerdictOK {
 		t.Fatalf("вердикт затёрт на %q при падении сервиса", p.LicenseState)
 	}
@@ -296,6 +298,9 @@ func TestProvisionCarriesLicenseKey(t *testing.T) {
 	r := newLicRig(t, nil)
 	req, _ := http.NewRequest(http.MethodGet,
 		r.srv.URL+"/api/players/"+licPlayerID+"/provision", nil)
+	// Провижн-бандл — админская ручка (spec_18 §8): нужна сессия.
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieDev, Value: testSessionTok})
+	req.Header.Set("X-CSRF-Token", testCSRF())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -316,15 +321,15 @@ func TestSavePlayerKeepsLicenseVerdict(t *testing.T) {
 	r := newLicRig(t, verdictHandler(licensedclient.VerdictConflict))
 	r.do(t, http.MethodPost, "/api/players/"+licPlayerID+"/license", beatBody)
 
-	p, _ := r.store.GetPlayer(licPlayerID)
+	p, _ := scopedOf(r.store).GetPlayer(licPlayerID)
 	if p.LicenseState != licensedclient.VerdictConflict {
 		t.Fatalf("вердикт %q", p.LicenseState)
 	}
 	p.Name = "Переименованный экран"
-	if err := r.store.SavePlayer(p); err != nil {
+	if err := scopedOf(r.store).SavePlayer(p); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := r.store.GetPlayer(licPlayerID)
+	after, _ := scopedOf(r.store).GetPlayer(licPlayerID)
 	if after.LicenseState != licensedclient.VerdictConflict {
 		t.Fatalf("после сохранения формы вердикт стал %q", after.LicenseState)
 	}

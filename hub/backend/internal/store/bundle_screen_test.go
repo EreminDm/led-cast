@@ -17,12 +17,12 @@ func TestCompileBundleScreen(t *testing.T) {
 		}
 	}
 
-	must(st.SavePlayer(model.Player{
+	must(scopedOf(st).SavePlayer(model.Player{
 		ID: "s1", Name: "s1", Mode: model.PlayerModePull, AdSlots: 14,
 		Width: 480, Height: 1000, Orientation: model.OrientVertical,
 		Blocks: []model.ScreenBlock{{Kind: model.BlockInfo, Pct: 12}, {Kind: model.BlockSocial, Pct: 20}, {Kind: model.BlockAd, Pct: 68}},
 	}))
-	b, err := st.CompileBundle("s1", "2026-07-14", 2, "")
+	b, err := scopedOf(st).CompileBundle("s1", "2026-07-14", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func TestCompileBundleScreen(t *testing.T) {
 	rev1 := b.Revision
 
 	// Плеер без разрешения → screen == nil (обратная совместимость).
-	must(st.SavePlayer(model.Player{ID: "s2", Name: "s2", Mode: model.PlayerModePull, AdSlots: 14}))
-	b2, err := st.CompileBundle("s2", "2026-07-14", 2, "")
+	must(scopedOf(st).SavePlayer(model.Player{ID: "s2", Name: "s2", Mode: model.PlayerModePull, AdSlots: 14}))
+	b2, err := scopedOf(st).CompileBundle("s2", "2026-07-14", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +48,11 @@ func TestCompileBundleScreen(t *testing.T) {
 	}
 
 	// Смена экрана → новая revision (иначе плеер не переприменит композицию).
-	must(st.SavePlayer(model.Player{
+	must(scopedOf(st).SavePlayer(model.Player{
 		ID: "s1", Name: "s1", Mode: model.PlayerModePull, AdSlots: 14,
 		Width: 600, Height: 960, Blocks: []model.ScreenBlock{{Kind: model.BlockAd, Pct: 100}},
 	}))
-	b3, err := st.CompileBundle("s1", "2026-07-14", 2, "")
+	b3, err := scopedOf(st).CompileBundle("s1", "2026-07-14", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}

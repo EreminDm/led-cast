@@ -14,7 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"ledcasthub/internal/accounts"
 	"ledcasthub/internal/api"
+	"ledcasthub/internal/auth"
 	"ledcasthub/internal/distribute"
 	"ledcasthub/internal/hubclock"
 	"ledcasthub/internal/licensedclient"
@@ -32,6 +34,12 @@ var version = "dev"
 // main инициализирует зависимости (БД, медиатека, distributor, HTTP-сервер),
 // запускает фоновые горутины (пинг, суточный ролловер) и ждёт SIGINT/SIGTERM.
 func main() {
+	// Подкоманда управления учётками (spec_18 §11.4) — разбирается до флагов
+	// сервера, у неё собственный набор.
+	if len(os.Args) > 1 && os.Args[1] == "user" {
+		os.Exit(runUserCLI(os.Args[2:]))
+	}
+
 	addr := flag.String("addr", ":9090", "HTTP-адрес прослушивания")
 	dbPath := flag.String("db", "hub.db", "путь к SQLite-базе hub")
 	mediaDir := flag.String("media", "hub-media", "директория медиатеки креативов")
@@ -48,11 +56,17 @@ func main() {
 	mediaToken := flag.String("media-token", os.Getenv("LEDCAST_MEDIA_TOKEN"), "bearer для /media (spec_7.9 §3.3); пусто = /media открыт (dev/доверенная сеть)")
 	reportMin := flag.Duration("report-min-interval", 5*time.Second, "мин. интервал между репортами одного плеера — rate-cap (spec_7.9 §5)")
 	natsPublicURL := flag.String("nats-public-url", "", "публичный URL брокера для конфига плеера в /provision (spec_7.9 §4.1); пусто = значение --nats-url")
-	natsCredsDir := flag.String("nats-creds-dir", os.Getenv("LEDCAST_NATS_CREDS_DIR"), "каталог per-player creds-файлов <id>.creds для /provision (spec_7.9 §4.1); пусто = не выдаём")
+	natsCredsDir := flag.String("nats-creds-dir", os.Getenv("LEDCAST_NATS_CREDS_DIR"), "каталог creds-файлов <tenant>.creds для /provision (spec_7.9 §4.1, spec_18 §6.6.2); пусто = не выдаём")
+	nudgeDual := flag.Bool("nudge-dual-publish", os.Getenv("LEDCAST_NUDGE_DUAL_PUBLISH") == "1",
+		"дублировать nudge в старый subject ledcast.pl.<id> на переходный период (spec_18 §6.6.2)")
 	weatherURL := flag.String("weather-url", os.Getenv("WEATHER_URL"), "URL weather-сервиса для температурного виджета (spec_14 §7), напр. http://weather:8090; пусто = фича выключена")
 	licensedURL := flag.String("licensed-url", os.Getenv("LICENSED_URL"), "URL лицензионного сервиса (spec_17 §11.2), напр. http://licensed:9091; пусто = лицензирование выключено")
 	licensedToken := flag.String("licensed-token", os.Getenv("LICENSED_HUB_TOKEN"), "общий секрет hub → лицензионный сервис (spec_17 §9.3)")
 	hubID := flag.String("hub-id", os.Getenv("LEDCAST_HUB_ID"), "имя этого хаба в журнале лицензий; пусто = hostname")
+	accountsPoll := flag.Duration("accounts-poll", envDuration("LEDCAST_ACCOUNTS_POLL", time.Minute),
+		"период синхронизации учёток с суперадминкой (spec_18 §5.3)")
+	secureCookie := flag.Bool("secure-cookie", os.Getenv("LEDCAST_SECURE_COOKIE") != "0",
+		"флаг Secure у сессионной куки (spec_18 §7.1); 0 — только для локальной отладки по http")
 	flag.Parse()
 
 	// natsPublicURL по умолчанию совпадает с адресом, к которому подключается сам
@@ -103,12 +117,13 @@ func main() {
 	}
 
 	lib := media.New(media.Config{FFmpeg: *ffmpegBin, FFprobe: *ffprobeBin, MediaDir: *mediaDir})
-	dist := distribute.New(db, *mediaDir, logger)
+	dist := distribute.New(*mediaDir, logger)
 
-	// Nudge-слой (spec_7.3): при заданном --nats-url публикует ledcast.pl.<id>
+	// Nudge-слой (spec_7.3): при заданном --nats-url публикует
+	// ledcast.<tenant>.pl.<id>
 	// pull-плеерам; пусто → no-op (HTTP-поллинг 7.4 продолжает работать).
 	notifier, err := notify.New(
-		notify.Config{URL: *natsURL, Creds: *natsCreds, Token: *natsToken},
+		notify.Config{URL: *natsURL, Creds: *natsCreds, Token: *natsToken, DualPublish: *nudgeDual},
 		api.NewPlanNudgeSource(db, clock), logger)
 	if err != nil {
 		slog.Error("connect nats failed", "err", err, "url", *natsURL)
@@ -138,6 +153,8 @@ func main() {
 		NATSCredsDir:  *natsCredsDir,
 		Weather:       weatherclient.New(*weatherURL),
 		Licensed:      licensedclient.New(*licensedURL, *licensedToken, hubName(*hubID)),
+		Auth:          auth.New(db),
+		SecureCookie:  *secureCookie,
 	})
 
 	srv := &http.Server{
@@ -152,8 +169,17 @@ func main() {
 	if *pingEvery > 0 {
 		go pingLoop(ctx, db, *pingEvery, *pullOffline)
 	}
+	// Синхронизация учёток и состояния клиентов с суперадминкой (spec_18 §5.3).
+	// Без LICENSED_URL просто не запускается: учётки тогда только из CLI.
+	go (&accounts.Worker{
+		Store:    db,
+		Client:   licensedclient.New(*licensedURL, *licensedToken, hubName(*hubID)),
+		MediaDir: *mediaDir,
+		Every:    *accountsPoll,
+		Log:      logger,
+	}).Run(ctx)
 	if *dailyReroll != "" {
-		go dailyRolloverLoop(ctx, dist, notifier, clock, *dailyReroll)
+		go dailyRolloverLoop(ctx, db, dist, notifier, clock, *dailyReroll)
 	}
 
 	go func() {
@@ -178,7 +204,7 @@ func main() {
 // dailyRolloverLoop раз в сутки в HH:MM (по времени hub, spec_7.1) пересобирает и
 // раздаёт весь push-парк на новый день (spec_6 §8) и шлёт nudge pull-парку —
 // окно [сегодня..+7] сдвинулось (spec_7.3 §5).
-func dailyRolloverLoop(ctx context.Context, dist *distribute.Distributor, notifier notify.Notifier, clock *hubclock.Clock, hhmm string) {
+func dailyRolloverLoop(ctx context.Context, db *store.Store, dist *distribute.Distributor, notifier notify.Notifier, clock *hubclock.Clock, hhmm string) {
 	var h, m int
 	if _, err := fmt.Sscanf(hhmm, "%d:%d", &h, &m); err != nil || h < 0 || h > 23 || m < 0 || m > 59 {
 		slog.Warn("invalid daily-rollover time", "value", hhmm)
@@ -196,8 +222,21 @@ func dailyRolloverLoop(ctx context.Context, dist *distribute.Distributor, notifi
 		case <-time.After(time.Until(next)):
 			date := clock.Today()
 			slog.Info("daily rollover: syncing fleet", "date", date)
-			dist.SyncAll(ctx, date)
-			notifier.NudgeFleet(notify.ReasonRollover)
+			// Суточный ролловер — операция ВЛАДЕЛЬЦА, поэтому обходит клиентов
+			// явным циклом (spec_18 §6.6.1). Раньше это были два вызова по
+			// всему парку разом; теперь границы клиентов видны в коде.
+			tenants, err := db.ListTenants()
+			if err != nil {
+				slog.Warn("daily rollover: list tenants failed", "err", err)
+				continue
+			}
+			for _, t := range tenants {
+				if t.Status != model.TenantActive {
+					continue
+				}
+				dist.SyncAll(ctx, db.For(t.ID), date)
+				notifier.NudgeTenant(t.ID, notify.ReasonRollover)
+			}
 		}
 	}
 }
@@ -208,18 +247,38 @@ func dailyRolloverLoop(ctx context.Context, dist *distribute.Distributor, notifi
 // offline.
 func pingLoop(ctx context.Context, db *store.Store, every, offlineAfter time.Duration) {
 	sweep := func() {
-		players, err := db.ListPlayers()
+		// Пинг — фоновая работа владельца по всему парку: обходим клиентов и
+		// работаем в границах каждого (spec_18 §6.2).
+		tenants, err := db.ListTenants()
 		if err != nil {
-			slog.Warn("ping sweep: list players failed", "err", err)
+			slog.Warn("ping sweep: list tenants failed", "err", err)
 			return
 		}
+		var players []model.Player
+		scopeOf := map[string]*store.Scoped{}
+		for _, t := range tenants {
+			if t.Status != model.TenantActive {
+				continue
+			}
+			sc := db.For(t.ID)
+			list, err := sc.ListPlayers()
+			if err != nil {
+				slog.Warn("ping sweep: list players failed", "tenant", t.ID, "err", err)
+				continue
+			}
+			for _, p := range list {
+				scopeOf[p.ID] = sc
+			}
+			players = append(players, list...)
+		}
 		for _, p := range players {
+			sc := scopeOf[p.ID]
 			if p.Mode == model.PlayerModePull {
 				// Онлайн по свежести репорта: устарел → offline (lastSeen сохраняем).
-				if rt, ok, err := db.GetRuntime(p.ID); err == nil && ok {
+				if rt, ok, err := sc.GetRuntime(p.ID); err == nil && ok {
 					if time.Since(rt.ReportedAt) > offlineAfter && p.Status != model.PlayerOffline {
 						reported := rt.ReportedAt
-						if err := db.SetPlayerStatus(p.ID, model.PlayerOffline, &reported); err != nil {
+						if err := sc.SetPlayerStatus(p.ID, model.PlayerOffline, &reported); err != nil {
 							slog.Warn("ping sweep: set pull offline failed", "player", p.ID, "err", err)
 						}
 					}
@@ -237,7 +296,7 @@ func pingLoop(ctx context.Context, db *store.Store, every, offlineAfter time.Dur
 				now := time.Now().UTC()
 				seen = &now
 			}
-			if err := db.SetPlayerStatus(p.ID, status, seen); err != nil {
+			if err := sc.SetPlayerStatus(p.ID, status, seen); err != nil {
 				slog.Warn("ping sweep: set status failed", "player", p.ID, "err", err)
 			}
 		}
@@ -267,4 +326,15 @@ func hubName(explicit string) string {
 		return "hub"
 	}
 	return host
+}
+
+// envDuration читает длительность из окружения; пусто или мусор → значение по
+// умолчанию. Отдельная функция, потому что flag.Duration не умеет env напрямую.
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
 }

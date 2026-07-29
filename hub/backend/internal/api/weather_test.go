@@ -19,10 +19,11 @@ func newWeatherHandler(t *testing.T, weatherURL string) http.Handler {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	if err := st.SavePlayer(model.Player{ID: "p1", Name: "Экран 1", City: "Almaty", Mode: model.PlayerModePull, AdSlots: 12, PullToken: "tok"}); err != nil {
+	if err := scopedOf(st).SavePlayer(model.Player{ID: "p1", Name: "Экран 1", City: "Almaty", Mode: model.PlayerModePull, AdSlots: 12, PullToken: "tok"}); err != nil {
 		t.Fatal(err)
 	}
-	return Router(Deps{Store: st, Weather: weatherclient.New(weatherURL)})
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{Weather: weatherclient.New(weatherURL)}))
 }
 
 // fakeWeather — заглушка weather-сервиса: отдаёт фиксированную t° и эхо города.

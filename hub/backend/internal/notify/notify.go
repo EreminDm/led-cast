@@ -17,8 +17,14 @@ type Notifier interface {
 	// NudgePlayers шлёт nudge каждому id (revision резолвится из плана, 7.2).
 	// Не-pull плееры пропускаются реализацией.
 	NudgePlayers(ids []string, reason string)
-	// NudgeFleet шлёт nudge всем pull-плеерам (окно сдвинулось: ролловер/settings).
-	NudgeFleet(reason string)
+	// NudgeTenant шлёт nudge pull-плеерам ОДНОГО клиента (окно сдвинулось:
+	// ролловер/settings).
+	//
+	// Метода, будящего весь физический парк, здесь нет намеренно (spec_18
+	// §6.6.1): он уходил мимо Scoped, и кнопка «Раздать» у одного клиента
+	// поднимала экраны всех остальных. Владельцу для ролловера доступен обход
+	// по тенантам — это явный цикл, а не одна незаметная строка.
+	NudgeTenant(tenantID, reason string)
 	// Close закрывает соединение (для nats — дренаж и disconnect).
 	Close()
 }
@@ -31,17 +37,43 @@ const (
 	ReasonManual         = "manual"
 )
 
-// subjectPrefix — пространство серии spec_7; плеер подписан на ledcast.pl.<id>.
-const subjectPrefix = "ledcast.pl."
+// Пространство subject'ов серии spec_7 с сегментом клиента (spec_18 §6.6.2).
+//
+// Было: ledcast.pl.<id> — и креды выдавались на подписку ledcast.pl.>, то есть
+// НА ВЕСЬ ПАРК. Экран клиента B, имея свои же креды, подписывался на subject
+// любого экрана клиента A и узнавал, какие экраны у конкурента есть, когда у
+// них меняется план и по какой причине. Для наружной рекламы это коммерческий
+// сигнал, а не техническая мелочь.
+//
+// Стало: ledcast.<tenant>.pl.<id>, а креды выдаются на ledcast.<tenant>.pl.>.
+// Граница проведена по клиенту, а не по экрану: per-player креды потребовали бы
+// чеканить и ротировать их на каждый экран ради защиты клиента от самого себя.
+const (
+	subjectRoot   = "ledcast."
+	subjectPlayer = ".pl."
+	// legacyPrefix — схема до spec_18. Публикуется параллельно на переходный
+	// период, пока парк не перепровижинен.
+	legacyPrefix = "ledcast.pl."
+)
 
-// SubjectFor возвращает NATS-subject плана плеера.
-func SubjectFor(playerID string) string { return subjectPrefix + playerID }
+// SubjectFor возвращает NATS-subject плана плеера в контуре клиента.
+func SubjectFor(tenantID, playerID string) string {
+	return subjectRoot + tenantID + subjectPlayer + playerID
+}
+
+// LegacySubjectFor — subject старой схемы (без сегмента клиента).
+//
+// Нужен только на переходный период: экран, ещё не перепровижиненный, подписан
+// на него, и без параллельной публикации выкат тихо ломает nudge. Проявилось бы
+// это как «планы стали приезжать с задержкой в полчаса» — по такой жалобе
+// причину не найти.
+func LegacySubjectFor(playerID string) string { return legacyPrefix + playerID }
 
 // subjectSafeRe — id, безопасный как уровень NATS-subject (без '.', '*', '>').
 var subjectSafeRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // ValidPlayerID сообщает, годится ли id как subject-уровень (обязательно для
-// pull: id уходит в ledcast.pl.<id>). Пустой id — невалиден.
+// pull: id уходит в ledcast.<tenant>.pl.<id>). Пустой id — невалиден.
 func ValidPlayerID(id string) bool { return subjectSafeRe.MatchString(id) }
 
 // PlanSource отдаёт revision текущего плана pull-плееров (обёртка над
@@ -51,8 +83,11 @@ type PlanSource interface {
 	// PullPlayerRevision — revision плана pull-плеера; ok=false если плеер не
 	// найден, не в pull-режиме или план не собрался.
 	PullPlayerRevision(playerID string) (revision string, ok bool)
-	// PullPlayerIDs — id всех pull-плееров реестра.
-	PullPlayerIDs() []string
+	// PullPlayerIDsFor — id pull-плееров одного клиента.
+	PullPlayerIDsFor(tenantID string) []string
+	// TenantOfPlayer — клиент-владелец экрана; пусто, если экран неизвестен.
+	// Нужен, чтобы собрать subject: он теперь несёт сегмент клиента (§6.6.2).
+	TenantOfPlayer(playerID string) string
 }
 
 // nop — Notifier-заглушка (пустой --nats-url): nudges выключены, поллинг живёт.
@@ -63,5 +98,5 @@ func Nop() Notifier { return nop{} }
 
 func (nop) NudgePlayer(string, string, string) {}
 func (nop) NudgePlayers([]string, string)      {}
-func (nop) NudgeFleet(string)                  {}
+func (nop) NudgeTenant(string, string)         {}
 func (nop) Close()                             {}

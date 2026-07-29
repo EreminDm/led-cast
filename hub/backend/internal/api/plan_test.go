@@ -25,19 +25,19 @@ func newPlanServer(t *testing.T) (http.Handler, *store.Store) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
-	must(st.SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
-	must(st.SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1.mp4", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8}))
-	must(st.SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2.mp4", Path: "lib/a2.mp4", SHA256: "sha-a2", Size: 200, DurSec: 6}))
-	must(st.SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov.webm", Path: "lib/ov.webm", SHA256: "sha-ov", Size: 50, DurSec: 6}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1.mp4", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2.mp4", Path: "lib/a2.mp4", SHA256: "sha-a2", Size: 200, DurSec: 6}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov.webm", Path: "lib/ov.webm", SHA256: "sha-ov", Size: 50, DurSec: 6}))
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Pepsi", PartnerID: "pepsi", ContractSlotID: "K-1",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeStandard, AssetID: "a1", DurSec: 8, Fit: "cover"},
 		Targets:  []model.CampaignTarget{{PlayerID: "p5", SlotPos: 1}},
 	}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c2", Name: "Fanta", PartnerID: "fanta", ContractSlotID: "K-2",
 		StartDate: "2026-07-10", EndDate: "2026-07-20", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeAlphaOverlay, AssetID: "a2", OverlayAssetID: "ov", DurSec: 6, Fit: "cover"},
@@ -48,7 +48,8 @@ func newPlanServer(t *testing.T) (http.Handler, *store.Store) {
 	if err != nil {
 		t.Fatalf("clock: %v", err)
 	}
-	return Router(Deps{Store: st, Clock: clk, APIToken: "tok"}), st
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{Clock: clk, APIToken: "tok"})), st
 }
 
 func TestPlanEndpointBundle(t *testing.T) {

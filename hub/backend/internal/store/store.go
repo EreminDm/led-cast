@@ -5,6 +5,7 @@ package store
 import (
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -23,6 +24,9 @@ var migrationsFS embed.FS
 // Store оборачивает соединение с SQLite hub.
 type Store struct {
 	db *sql.DB
+	// defaultTenant — посевной клиент (spec_18 §12). Переходная опора этапа 1:
+	// им помечаются объекты, созданные кодом, ещё не переведённым на Scoped.
+	defaultTenant string
 }
 
 // Open открывает БД по пути и применяет миграции.
@@ -38,6 +42,12 @@ func Open(path string) (*Store, error) {
 	}
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
+		return nil, err
+	}
+	// Посев тенанта, бэкофилл и проверка целостности (spec_18 §12). Стоит после
+	// миграций, потому что SQL не умеет ни читать окружение, ни чеканить
+	// случайный идентификатор, а тенант обязан получить и то, и другое.
+	if err := s.ensureTenancy(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -83,11 +93,14 @@ func (s *Store) migrate() error {
 
 // --- Players (реестр экранов, spec_6 §4.1) ---
 
-// ListPlayers возвращает все плееры, отсортированные по имени.
-func (s *Store) ListPlayers() ([]model.Player, error) {
+// listPlayers возвращает плееры клиента, отсортированные по имени.
+//
+// Неэкспортируемая: снаружи пакета доступна только через Scoped (spec_18 §6.2),
+// чтобы тенант нельзя было ни забыть, ни подменить.
+func (s *Store) listPlayers(tenant string) ([]model.Player, error) {
 	rows, err := s.db.Query(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
 		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,''),
-		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,'') FROM players ORDER BY name`)
+		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,''), COALESCE(tenant_id,'') FROM players WHERE tenant_id = ? ORDER BY name`, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -103,16 +116,21 @@ func (s *Store) ListPlayers() ([]model.Player, error) {
 	return out, rows.Err()
 }
 
-// GetPlayer читает один плеер; sql.ErrNoRows если нет.
-func (s *Store) GetPlayer(id string) (model.Player, error) {
+// getPlayer читает плеер клиента; sql.ErrNoRows если его нет ИЛИ он чужой.
+//
+// Чужой объект неотличим от несуществующего намеренно (spec_18 §6.4): 403
+// подтвердил бы, что такой экран есть, а идентификаторы экранов — читаемые
+// слаги, которые перебираются.
+func (s *Store) getPlayer(tenant, id string) (model.Player, error) {
 	row := s.db.QueryRow(`SELECT id, name, city, base_url, api_token, ad_zone_id, ad_slots,
 		status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, COALESCE(timezone,''),
-		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,'') FROM players WHERE id = ?`, id)
+		COALESCE(license_key,''), COALESCE(license_state,''), COALESCE(license_checked_at,''), COALESCE(license_expires_at,''), COALESCE(tenant_id,'') FROM players WHERE id = ? AND tenant_id = ?`, id, tenant)
 	return scanPlayer(row)
 }
 
-// SavePlayer создаёт/обновляет плеер (upsert по id). created_at сохраняется.
-func (s *Store) SavePlayer(p model.Player) error {
+// savePlayer создаёт/обновляет плеер клиента (upsert по id). created_at сохраняется.
+func (s *Store) savePlayer(tenant string, p model.Player) error {
+	p.TenantID = tenant
 	if p.AdSlots <= 0 {
 		p.AdSlots = model.DefaultAdSlots
 	}
@@ -126,17 +144,36 @@ func (s *Store) SavePlayer(p model.Player) error {
 	if !p.CreatedAt.IsZero() {
 		created = p.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	_, err := s.db.Exec(`
-		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, timezone, license_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := s.db.Exec(`
+		INSERT INTO players (id, name, city, base_url, api_token, ad_zone_id, ad_slots, status, last_seen_at, created_at, mode, pull_token, width, height, blocks, orientation, timezone, license_key, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, city=excluded.city, base_url=excluded.base_url,
 			api_token=excluded.api_token, ad_zone_id=excluded.ad_zone_id, ad_slots=excluded.ad_slots,
 			mode=excluded.mode, pull_token=excluded.pull_token,
 			width=excluded.width, height=excluded.height, blocks=excluded.blocks, orientation=excluded.orientation,
-			timezone=excluded.timezone, license_key=excluded.license_key`,
-		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken, p.Width, p.Height, screenBlocksCSV(p.Blocks), p.Orientation, p.Timezone, p.LicenseKey)
-	return err
+			timezone=excluded.timezone, license_key=excluded.license_key
+		WHERE players.tenant_id = excluded.tenant_id`,
+		// Два решения в одной строке выше.
+		//
+		// tenant_id в SET намеренно ОТСУТСТВУЕТ: сохранение настроек экрана не
+		// имеет права переносить его между клиентами. Перенос — явная и
+		// отдельная операция (spec_18 §13.1), а не побочный эффект правки формы.
+		//
+		// WHERE на DO UPDATE обязателен: без него upsert с угаданным id молча
+		// правил бы ЧУЖОЙ экран — вставка провалилась бы по конфликту и ушла в
+		// обновление строки, которую клиенту видеть не положено.
+		p.ID, p.Name, p.City, p.BaseURL, p.APIToken, p.AdZoneID, p.AdSlots, p.Status, fmtTimePtr(p.LastSeenAt), created, p.Mode, p.PullToken, p.Width, p.Height, screenBlocksCSV(p.Blocks), p.Orientation, p.Timezone, p.LicenseKey, p.TenantID)
+	if err != nil {
+		return err
+	}
+	// Ноль затронутых строк = сработал WHERE выше: id занят ЧУЖИМ экраном.
+	// Без этой проверки метод вернул бы nil, ничего не записав, и клиент
+	// увидел бы «сохранено» там, где не сохранилось ничего.
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // SetLicenseVerdict кэширует вердикт лицензионного сервиса (spec_17 §11.2).
@@ -151,10 +188,11 @@ func (s *Store) SetLicenseVerdict(id, state, checkedAt, expiresAt string) error 
 	return err
 }
 
-// SetPullToken перезаписывает pull-токен плеера (ротация, spec_7.9 §3.1). Старый
+// setPullToken перезаписывает pull-токен плеера (ротация, spec_7.9 §3.1). Старый
 // токен немедленно инвалидируется — плеер надо переконфигурировать.
-func (s *Store) SetPullToken(id, token string) error {
-	res, err := s.db.Exec(`UPDATE players SET pull_token = ? WHERE id = ?`, token, id)
+func (s *Store) setPullToken(tenant, id, token string) error {
+	res, err := s.db.Exec(`UPDATE players SET pull_token = ? WHERE id = ? AND tenant_id = ?`,
+		token, id, tenant)
 	if err != nil {
 		return err
 	}
@@ -165,8 +203,11 @@ func (s *Store) SetPullToken(id, token string) error {
 }
 
 // PlayerIDByToken возвращает id плеера с данным pull-токеном (ok=false, если
-// токен пуст или не совпал ни с кем). Для авторизации файл-сервера /media
-// (spec_7.9 §3.3): «свой среди парка».
+// токен пуст или не совпал ни с кем).
+//
+// Остаётся на *Store и входит в короткий список исключений (spec_18 §6.3): это
+// аутентификация плеера, тенант на этом шаге ещё неизвестен — он и выясняется
+// из найденной строки через TenantOfPlayer.
 func (s *Store) PlayerIDByToken(token string) (string, bool) {
 	if token == "" {
 		return "", false
@@ -179,9 +220,9 @@ func (s *Store) PlayerIDByToken(token string) (string, bool) {
 	return id, true
 }
 
-// DeletePlayer удаляет плеер; sql.ErrNoRows если нет.
-func (s *Store) DeletePlayer(id string) error {
-	res, err := s.db.Exec(`DELETE FROM players WHERE id = ?`, id)
+// deletePlayer удаляет плеер клиента; sql.ErrNoRows если нет или чужой.
+func (s *Store) deletePlayer(tenant, id string) error {
+	res, err := s.db.Exec(`DELETE FROM players WHERE id = ? AND tenant_id = ?`, id, tenant)
 	if err != nil {
 		return err
 	}
@@ -192,11 +233,34 @@ func (s *Store) DeletePlayer(id string) error {
 	return nil
 }
 
-// SetPlayerStatus обновляет статус пинга и время последнего контакта.
-func (s *Store) SetPlayerStatus(id, status string, seen *time.Time) error {
-	_, err := s.db.Exec(`UPDATE players SET status = ?, last_seen_at = ? WHERE id = ?`,
-		status, fmtTimePtr(seen), id)
+// setPlayerStatus обновляет статус пинга и время последнего контакта.
+func (s *Store) setPlayerStatus(tenant, id, status string, seen *time.Time) error {
+	_, err := s.db.Exec(`UPDATE players SET status = ?, last_seen_at = ? WHERE id = ? AND tenant_id = ?`,
+		status, fmtTimePtr(seen), id, tenant)
 	return err
+}
+
+// TenantOfPlayer возвращает клиента-владельца экрана.
+//
+// Остаётся на *Store и входит в короткий список исключений (spec_18 §6.3):
+// именно этим методом плеерные пути переходят от pull-токена к тенанту и
+// дальше работают уже через Scoped.
+func (s *Store) TenantOfPlayer(id string) (string, error) {
+	var tenant string
+	err := s.db.QueryRow(`SELECT COALESCE(tenant_id,'') FROM players WHERE id = ?`, id).Scan(&tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if tenant == "" {
+		// Проверка целостности при старте (§11.2) такого не пропускает; если
+		// строка всё же появилась, отказываем громко, а не молча отдаём план
+		// экрану-невидимке.
+		return "", fmt.Errorf("store: у плеера %q нет тенанта", id)
+	}
+	return tenant, nil
 }
 
 // scanner — общий интерфейс *sql.Row и *sql.Rows.
@@ -209,7 +273,8 @@ func scanPlayer(sc scanner) (model.Player, error) {
 	if err := sc.Scan(&p.ID, &p.Name, &p.City, &p.BaseURL, &p.APIToken, &p.AdZoneID,
 		&p.AdSlots, &p.Status, &seen, &created, &p.Mode, &p.PullToken,
 		&p.Width, &p.Height, &blocks, &p.Orientation, &p.Timezone,
-		&p.LicenseKey, &p.LicenseState, &p.LicenseCheckedAt, &p.LicenseExpiresAt); err != nil {
+		&p.LicenseKey, &p.LicenseState, &p.LicenseCheckedAt, &p.LicenseExpiresAt,
+		&p.TenantID); err != nil {
 		return p, err
 	}
 	p.Blocks = parseScreenBlocks(blocks)

@@ -9,7 +9,10 @@ import (
 
 // UpsertRuntime сохраняет последний снапшот-репорт плеера (spec_7.8, upsert по
 // player_id). reported_at — момент приёма hub'ом.
-func (s *Store) UpsertRuntime(rt model.PlayerRuntime) error {
+func (s *Store) upsertRuntime(tenant string, rt model.PlayerRuntime) error {
+	if err := s.assertOwnsPlayer(tenant, rt.PlayerID); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO player_runtime
 		(player_id, applied_revision, playing_date, playing_playlist, playing_items, playing_active,
 		 current_creative_id, media_ready, media_total, media_bytes_ready, media_bytes_total, media_detail,
@@ -31,13 +34,14 @@ func (s *Store) UpsertRuntime(rt model.PlayerRuntime) error {
 }
 
 // GetRuntime читает снапшот плеера; ok=false, если репортов ещё не было.
-func (s *Store) GetRuntime(playerID string) (model.PlayerRuntime, bool, error) {
+func (s *Store) getRuntime(tenant, playerID string) (model.PlayerRuntime, bool, error) {
 	row := s.db.QueryRow(`SELECT player_id, COALESCE(applied_revision,''), COALESCE(playing_date,''),
 		COALESCE(playing_playlist,''), COALESCE(playing_items,0), COALESCE(playing_active,0),
 		COALESCE(current_creative_id,''), COALESCE(media_ready,0), COALESCE(media_total,0),
 		COALESCE(media_bytes_ready,0), COALESCE(media_bytes_total,0), COALESCE(media_detail,''),
 		COALESCE(disk_free_bytes,0), COALESCE(transfers_active,0), COALESCE(agent_version,''),
-		COALESCE(hub_now,''), reported_at FROM player_runtime WHERE player_id = ?`, playerID)
+		COALESCE(hub_now,''), reported_at FROM player_runtime
+		WHERE player_id = ? AND player_id IN `+playersOfTenant, playerID, tenant)
 	rt, err := scanRuntime(row)
 	if err == sql.ErrNoRows {
 		return model.PlayerRuntime{}, false, nil
@@ -48,14 +52,15 @@ func (s *Store) GetRuntime(playerID string) (model.PlayerRuntime, bool, error) {
 	return rt, true, nil
 }
 
-// ListRuntime возвращает снапшоты по всему парку.
-func (s *Store) ListRuntime() ([]model.PlayerRuntime, error) {
+// listRuntime возвращает снапшоты по парку клиента.
+func (s *Store) listRuntime(tenant string) ([]model.PlayerRuntime, error) {
 	rows, err := s.db.Query(`SELECT player_id, COALESCE(applied_revision,''), COALESCE(playing_date,''),
 		COALESCE(playing_playlist,''), COALESCE(playing_items,0), COALESCE(playing_active,0),
 		COALESCE(current_creative_id,''), COALESCE(media_ready,0), COALESCE(media_total,0),
 		COALESCE(media_bytes_ready,0), COALESCE(media_bytes_total,0), COALESCE(media_detail,''),
 		COALESCE(disk_free_bytes,0), COALESCE(transfers_active,0), COALESCE(agent_version,''),
-		COALESCE(hub_now,''), reported_at FROM player_runtime`)
+		COALESCE(hub_now,''), reported_at FROM player_runtime
+		WHERE player_id IN `+playersOfTenant, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -73,9 +78,9 @@ func (s *Store) ListRuntime() ([]model.PlayerRuntime, error) {
 
 // CampaignIDsForPlayerDate — id кампаний, таргетящих плеер на дату (для перехода
 // scheduled→active по репорту, spec_7.8 §4).
-func (s *Store) CampaignIDsForPlayerDate(playerID, date string) ([]string, error) {
+func (s *Store) campaignIDsForPlayerDate(tenant, playerID, date string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT campaign_id FROM campaign_targets
-		WHERE player_id = ? AND day = ?`, playerID, date)
+		WHERE player_id = ? AND day = ? AND player_id IN `+playersOfTenant, playerID, date, tenant)
 	if err != nil {
 		return nil, err
 	}

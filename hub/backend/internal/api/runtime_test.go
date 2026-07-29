@@ -24,7 +24,8 @@ func newRuntimeServer(t *testing.T) (http.Handler, *store.Store, *hubclock.Clock
 	clk, _ := hubclock.New(cfg.TZ, cfg.ClockOffsetSec)
 	// ReportMin=1ns: rate-cap не мешает тестам слать несколько репортов подряд;
 	// сам лимитер проверяется отдельно (TestReportRateLimit).
-	return Router(Deps{Store: st, Clock: clk, APIToken: "tok", ReportMin: time.Nanosecond}), st, clk
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{Clock: clk, APIToken: "tok", ReportMin: time.Nanosecond})), st, clk
 }
 
 func reportJSON(revision, date string, active bool) string {
@@ -45,10 +46,10 @@ func TestReportAcceptAndErrors(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "pull5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "pull5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
 	// pushx с оставшимся токеном (был pull → переключён в push): аутентификацию
 	// проходит, но серверный guard режима отвечает 409 NOT_PULL.
-	must(st.SavePlayer(model.Player{ID: "pushx", Name: "push-x", Mode: model.PlayerModePush, BaseURL: "http://10.0.0.9:8080", AdSlots: 14, PullToken: "tok"}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "pushx", Name: "push-x", Mode: model.PlayerModePush, BaseURL: "http://10.0.0.9:8080", AdSlots: 14, PullToken: "tok"}))
 
 	// Неизвестный плеер → 404 (проверка id до токена).
 	if w := do(t, h, "POST", "/api/players/nope/report", "tok", reportJSON("r", "2026-07-07", true)); w.Code != 404 {
@@ -68,18 +69,18 @@ func TestReportAcceptAndErrors(t *testing.T) {
 	if w := do(t, h, "POST", "/api/players/p5/report", "tok", reportJSON("revA", "2026-07-07", true)); w.Code != 200 {
 		t.Fatalf("pull report: %d %s", w.Code, w.Body)
 	}
-	rt, ok, _ := st.GetRuntime("p5")
+	rt, ok, _ := scopedOf(st).GetRuntime("p5")
 	if !ok || rt.AppliedRevision != "revA" || rt.PlayingPlaylist != "hub-ad" || !rt.PlayingActive || rt.MediaReady != 1 {
 		t.Fatalf("runtime persisted wrong: %+v ok=%v", rt, ok)
 	}
-	if p, _ := st.GetPlayer("p5"); p.Status != model.PlayerOnline || p.LastSeenAt == nil {
+	if p, _ := scopedOf(st).GetPlayer("p5"); p.Status != model.PlayerOnline || p.LastSeenAt == nil {
 		t.Fatalf("player must be online with lastSeen: status=%s seen=%v", p.Status, p.LastSeenAt)
 	}
 }
 
 func TestReportRuntimeReadAndFreshness(t *testing.T) {
 	h, st, clk := newRuntimeServer(t)
-	st.SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"})
+	scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"})
 
 	// Свежий репорт → online в чтении.
 	do(t, h, "POST", "/api/players/p5/report", "tok", reportJSON("revA", clk.Today(), true))
@@ -95,7 +96,7 @@ func TestReportRuntimeReadAndFreshness(t *testing.T) {
 
 	// Устаревший reported_at → online=false в чтении (без ожидания sweep).
 	old := model.PlayerRuntime{PlayerID: "p5", MediaReady: 1, MediaTotal: 2, ReportedAt: time.Now().UTC().Add(-10 * time.Minute)}
-	st.UpsertRuntime(old)
+	scopedOf(st).UpsertRuntime(old)
 	w = do(t, h, "GET", "/api/runtime", "", "")
 	var list []map[string]any
 	json.Unmarshal(w.Body.Bytes(), &list)
@@ -114,10 +115,10 @@ func TestReportMarksCampaignsActive(t *testing.T) {
 	}
 	today := clk.Today()
 	end := time.Now().AddDate(0, 0, 10).Format("2006-01-02")
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
-	must(st.SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "tok"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100}))
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Pepsi", PartnerID: "pepsi", ContractSlotID: "K-1",
 		StartDate: today, EndDate: end, SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeStandard, AssetID: "a1", DurSec: 8, Fit: "cover"},
@@ -128,12 +129,12 @@ func TestReportMarksCampaignsActive(t *testing.T) {
 
 	// Репорт с чужой ревизией → кампания остаётся scheduled.
 	do(t, h, "POST", "/api/players/p5/report", "tok", reportJSON("stale-rev", today, true))
-	if c, _ := st.GetCampaign("c1"); c.Status != model.CampaignScheduled {
+	if c, _ := scopedOf(st).GetCampaign("c1"); c.Status != model.CampaignScheduled {
 		t.Fatalf("mismatched revision must not activate: %s", c.Status)
 	}
 	// Репорт с актуальной ревизией + active → кампания active.
 	do(t, h, "POST", "/api/players/p5/report", "tok", reportJSON(rev, today, true))
-	if c, _ := st.GetCampaign("c1"); c.Status != model.CampaignActive {
+	if c, _ := scopedOf(st).GetCampaign("c1"); c.Status != model.CampaignActive {
 		t.Fatalf("matching revision + active must activate campaign, got %s", c.Status)
 	}
 }
@@ -141,7 +142,7 @@ func TestReportMarksCampaignsActive(t *testing.T) {
 func currentRev(t *testing.T, st *store.Store, clk *hubclock.Clock, playerID string) string {
 	t.Helper()
 	cfg, _ := st.GetSettings()
-	b, err := st.CompileBundle(playerID, clk.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
+	b, err := scopedOf(st).CompileBundle(playerID, clk.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}

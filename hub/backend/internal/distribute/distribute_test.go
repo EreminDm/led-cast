@@ -76,17 +76,17 @@ func TestSyncPlayerAgainstMock(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "p5", BaseURL: srv.URL, AdSlots: 14}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "x.mp4", Path: "lib/x.mp4", SHA256: "deadbeef", Size: int64(len(content))}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", BaseURL: srv.URL, AdSlots: 14}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "x.mp4", Path: "lib/x.mp4", SHA256: "deadbeef", Size: int64(len(content))}))
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Pepsi", PartnerID: "pepsi", StartDate: "2026-07-01", EndDate: "2026-07-31",
 		SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeStandard, AssetID: "a1", DurSec: 8},
 		Targets:  []model.CampaignTarget{{PlayerID: "p5", SlotPos: 1}},
 	}))
 
-	dist := New(st, media, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	sr := dist.SyncPlayer(context.Background(), "p5", "2026-07-15")
+	dist := New(media, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sr := dist.SyncPlayer(context.Background(), scopedOf(st), "p5", "2026-07-15")
 	if sr.Status != model.SyncSynced || sr.Items != 1 {
 		t.Fatalf("expected synced/1, got %+v", sr)
 	}
@@ -95,17 +95,17 @@ func TestSyncPlayerAgainstMock(t *testing.T) {
 			"announce": *counters["announce"], "put": *counters["put"], "activate": *counters["activate"]})
 	}
 	// Успешная раздача переводит кампанию scheduled → active (spec_6 §4.2/§8).
-	if c, err := st.GetCampaign("c1"); err != nil || c.Status != model.CampaignActive {
+	if c, err := scopedOf(st).GetCampaign("c1"); err != nil || c.Status != model.CampaignActive {
 		t.Fatalf("expected campaign active after sync, got %q err=%v", c.Status, err)
 	}
 	// Соответствие hub→player сохранено.
-	pid, found, _ := st.PlayerAssetID("p5", "a1")
+	pid, found, _ := scopedOf(st).PlayerAssetID("p5", "a1")
 	if !found || pid != "pa_1" {
 		t.Fatalf("player asset mapping missing/wrong: %q found=%v", pid, found)
 	}
 
 	// Повторный синк переиспользует маппинг — без нового push.
-	dist.SyncPlayer(context.Background(), "p5", "2026-07-15")
+	dist.SyncPlayer(context.Background(), scopedOf(st), "p5", "2026-07-15")
 	if *counters["announce"] != 1 {
 		t.Fatalf("re-sync should not re-push, announces=%d", *counters["announce"])
 	}
@@ -126,22 +126,22 @@ func TestPushSkipsPullPlayer(t *testing.T) {
 		}
 	}
 	// push-плеер с недостижимым baseURL и pull-плеер без baseURL.
-	must(st.SavePlayer(model.Player{ID: "push1", Name: "push1", Mode: model.PlayerModePush, BaseURL: "http://127.0.0.1:1/", AdSlots: 14}))
-	must(st.SavePlayer(model.Player{ID: "pull1", Name: "pull1", Mode: model.PlayerModePull, AdSlots: 14}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "push1", Name: "push1", Mode: model.PlayerModePush, BaseURL: "http://127.0.0.1:1/", AdSlots: 14}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "pull1", Name: "pull1", Mode: model.PlayerModePull, AdSlots: 14}))
 
-	dist := New(st, dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dist := New(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	// Прямой синк pull-плеера → skipped, без записи sync_state.
-	sr := dist.SyncPlayer(context.Background(), "pull1", "2026-07-15")
+	sr := dist.SyncPlayer(context.Background(), scopedOf(st), "pull1", "2026-07-15")
 	if sr.Status != model.SyncSkipped {
 		t.Fatalf("pull SyncPlayer: want skipped, got %+v", sr)
 	}
-	if _, err := st.GetSyncState("pull1"); err == nil {
+	if _, err := scopedOf(st).GetSyncState("pull1"); err == nil {
 		t.Fatal("pull player must not have a persisted sync_state")
 	}
 
 	// SyncAll не возвращает pull-плеер и не трогает его.
-	states := dist.SyncAll(context.Background(), "2026-07-15")
+	states := dist.SyncAll(context.Background(), scopedOf(st), "2026-07-15")
 	for _, s := range states {
 		if s.PlayerID == "pull1" {
 			t.Fatalf("SyncAll must skip pull player, got %+v", s)

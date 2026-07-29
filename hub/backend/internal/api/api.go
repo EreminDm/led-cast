@@ -12,10 +12,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"ledcasthub/internal/auth"
 	"ledcasthub/internal/distribute"
 	"ledcasthub/internal/hubclock"
 	"ledcasthub/internal/licensedclient"
 	"ledcasthub/internal/media"
+	"ledcasthub/internal/model"
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/static"
 	"ledcasthub/internal/store"
@@ -43,6 +45,12 @@ type Deps struct {
 	// BaseURL = лицензирование выключено, парк работает как раньше.
 	// UI суперадминки хаб НЕ проксирует: через него туда пути нет (§9.3).
 	Licensed *licensedclient.Client
+	// Auth — вход клиентов (spec_18 §7). nil = многоклиентский вход не поднят.
+	Auth *auth.Service
+	// SecureCookie выключает флаг Secure у сессионной куки для локальной
+	// отладки по http. В проде обязан быть true — иначе сессия поедет открытым
+	// текстом, а имя __Host- браузер молча отбросит (spec_18 §7.1).
+	SecureCookie bool
 }
 
 // Router собирает корневой http.Handler: /api/* + /media/* + admin-SPA.
@@ -56,8 +64,30 @@ func Router(d Deps) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	// Заголовки безопасности (spec_18 §11.5). До этой спеки их у хаба не было
+	// вовсе, хотя данные он держит те же по чувствительности, что суперадминка.
+	r.Use(securityHeaders)
 
 	r.Route("/api", func(api chi.Router) {
+		// Вход клиентов (spec_18 §7). Стоит ДО остальных групп и вне любых
+		// токенов: на форму входа нельзя требовать того, что выдаётся только
+		// после входа.
+		if d.Auth != nil {
+			api.Route("/auth", func(a chi.Router) {
+				a.Post("/login", s.doLogin) // без сессии и без CSRF — её ещё нет
+
+				a.Group(func(in chi.Router) {
+					in.Use(s.requireSession)
+					in.Use(s.requireCSRF)
+					in.Get("/me", s.getMe)
+					in.Post("/logout", s.doLogout)
+					// Смена пароля доступна и при must_change: это единственный
+					// выход из урезанной сессии, закрыть его нечем.
+					in.Post("/password", s.changePassword)
+				})
+			})
+		}
+
 		// Плеерные pull-эндпоинты (spec_7.9 §3.2): per-player токен, отдельно от
 		// админского --api-token. Плеер имеет доступ только сюда — свой план и
 		// свой репорт. /report дополнительно под мягким rate-cap'ом (spec_7.9 §5).
@@ -71,76 +101,117 @@ func Router(d Deps) http.Handler {
 			pp.Post("/players/{id}/license", s.serveLicense)
 		})
 
-		// Админский control-plane: мутации под --api-token (чтения открыты, как
-		// spec_2 §6). Провижн/ротация — под токеном на любой метод (отдают секреты).
+		// Liveness — вне всякой аутентификации: это проба Docker'а, а не данные.
+		api.Get("/health", s.health)
+
+		// Часы хаба — открыты (spec_7.1 §5.1), и это не послабление.
+		//
+		// Во-первых, это контракт с парком: агент плеера опрашивает /api/time
+		// каждые 5 минут, чтобы держать offset к часам хаба (spec_7.4 §5.2), и
+		// предъявляет при этом свой pull-токен, а не сессию. Под сессией он
+		// получал бы 401, а pollTime глотает ошибку на уровне Debug — коррекция
+		// часов встала бы молча, и разошедшееся расписание показов пришлось бы
+		// объяснять неделями.
+		//
+		// Во-вторых, отдавать тут нечего: время и таймзона парка одинаковы для
+		// всех клиентов и не являются данными ни одного из них.
+		api.Get("/time", s.serveTime)
+
+		// Документация API. Схема — не данные клиента, и закрывать её сессией
+		// значит сломать её единственное применение.
+		api.Get("/openapi.yaml", s.serveOpenAPI)
+		api.Handle("/docs", http.RedirectHandler("/api/docs/", http.StatusMovedPermanently))
+		api.Handle("/docs/*", http.StripPrefix("/api/docs", apidocsHandler()))
+
+		// Админский control-plane (spec_18 §7, §8).
+		//
+		// Общий гейт: сессия → смена временного пароля → CSRF. Дальше — роли.
+		// Прежний requireToken удалён: общий bearer на весь хаб не знал, КТО его
+		// предъявил, и с ролями несовместим в принципе (§11.2).
 		api.Group(func(adm chi.Router) {
-			if d.APIToken != "" {
-				adm.Use(requireToken(d.APIToken))
-			}
+			adm.Use(s.requireSession)
+			adm.Use(s.requirePasswordChanged)
+			adm.Use(s.requireCSRF)
 
-			adm.Get("/health", s.health)
+			// --- viewer и выше: только чтение ---
+			adm.Group(func(ro chi.Router) {
+				ro.Use(s.requireRole(model.RoleViewer))
 
-			// Время hub (источник истины для парка) + настройки (spec_7.1).
-			adm.Get("/time", s.serveTime)
-			adm.Get("/settings", s.getSettings)
-			adm.Put("/settings", s.putSettings) // мутация — под токеном
+				ro.Get("/settings", s.getSettings) // §8.1: клиенту только чтение
 
-			// Документация: Swagger UI (встроен) + сырая OpenAPI-спека.
-			adm.Get("/openapi.yaml", s.serveOpenAPI)
-			adm.Handle("/docs", http.RedirectHandler("/api/docs/", http.StatusMovedPermanently))
-			adm.Handle("/docs/*", http.StripPrefix("/api/docs", apidocsHandler()))
+				ro.Get("/players", s.listPlayers)
+				ro.Get("/players/gen-id", s.genPlayerID)
+				ro.Get("/players/{id}", s.getPlayer)
+				ro.Get("/players/{id}/playlist", s.playerPlaylist)
+				ro.Get("/players/{id}/runtime", s.getPlayerRuntime)
+				ro.Get("/players/{id}/runtime/calendar", s.getPlayerRuntimeCalendar)
+				ro.Get("/players/{id}/sync", s.getSync)
 
-			// Реестр плееров (spec_6 §4.1).
-			adm.Get("/players", s.listPlayers)
-			adm.Post("/players", s.savePlayer)
-			adm.Post("/players/zones", s.playerZones) // живые зоны плеера по baseUrl (для формы реестра)
-			adm.Get("/players/gen-id", s.genPlayerID) // subject-safe id-slug из имени (spec_7.3 §3.1)
-			adm.Get("/players/{id}", s.getPlayer)
-			adm.Put("/players/{id}", s.savePlayerID)
-			adm.Delete("/players/{id}", s.deletePlayer)
-			adm.Post("/players/{id}/ping", s.pingPlayer)
-			adm.Get("/players/{id}/playlist", s.playerPlaylist) // собранный дневной ad-плейлист (spec_6 §6)
-			adm.Get("/players/{id}/runtime", s.getPlayerRuntime)
-			adm.Get("/players/{id}/runtime/calendar", s.getPlayerRuntimeCalendar) // модалка: план+статусы слотов (spec_11)
-			adm.Post("/players/{id}/sync", s.syncPlayer)                          // раздать на плеер (spec_6 §8)
-			adm.Get("/players/{id}/sync", s.getSync)
-			// Провижининг pull-плеера: конфиг-бандл (секреты) + ротация токена
-			// (spec_7.9 §3.1/§4.1). requireAdmin — токен обязателен и на GET.
-			adm.With(s.requireAdmin).Get("/players/{id}/provision", s.getProvision)
-			adm.With(s.requireAdmin).Post("/players/{id}/rotate-token", s.rotateToken)
+				ro.Get("/sync", s.listSync)
+				ro.Get("/runtime", s.listRuntime)
+				ro.Get("/assets", s.listAssets)
+				ro.Get("/widgets", s.listWidgets)
+				ro.Get("/weather", s.adminWeather)
+				ro.Get("/partners", s.listPartners)
+				ro.Get("/partners/{id}/assets", s.partnerAssets)
+				ro.Get("/occupancy", s.occupancy)
+				ro.Get("/campaigns", s.listCampaigns)
+				ro.Get("/campaigns/{id}", s.getCampaign)
+			})
 
-			// Раздача по всему парку + дашборд состояний (spec_6 §8).
-			adm.Post("/sync", s.syncAll)
-			adm.Get("/sync", s.listSync)
-			adm.Get("/runtime", s.listRuntime) // рантайм pull-парка (spec_7.8)
+			// --- operator и выше: ежедневная работа ---
+			adm.Group(func(op chi.Router) {
+				op.Use(s.requireRole(model.RoleOperator))
 
-			// Медиатека креативов (spec_6 §7).
-			adm.Get("/assets", s.listAssets)
-			adm.Post("/assets", s.uploadAsset)
-			adm.Delete("/assets/{id}", s.deleteAsset)
+				// Кампании, партнёры, медиатека, раздача.
+				op.Post("/campaigns/validate", s.validateHandler)
+				op.Post("/campaigns", s.saveCampaign)
+				op.Put("/campaigns/{id}", s.saveCampaignID)
+				op.Delete("/campaigns/{id}", s.deleteCampaign)
 
-			// Каталог типов виджетов (spec_14 §2, spec_15 §8) — карточки для админки.
-			adm.Get("/widgets", s.listWidgets)
+				op.Post("/partners", s.savePartner)
+				op.Delete("/partners/{id}", s.deletePartner)
 
-			// Текущая t° города (spec_14 §7) — предпросмотр в форме кампании/каталоге.
-			adm.Get("/weather", s.adminWeather)
+				op.Post("/assets", s.uploadAsset)
+				op.Delete("/assets/{id}", s.deleteAsset)
 
-			// Партнёры/рекламодатели (spec_6 §4.2) и их библиотеки (§4.5/§7).
-			adm.Get("/partners", s.listPartners)
-			adm.Post("/partners", s.savePartner)
-			adm.Delete("/partners/{id}", s.deletePartner)
-			adm.Get("/partners/{id}/assets", s.partnerAssets)
+				op.Post("/sync", s.syncAll)
+				op.Post("/players/{id}/sync", s.syncPlayer)
+				op.Post("/players/{id}/ping", s.pingPlayer)
+				op.Post("/players/zones", s.playerZones)
+			})
 
-			// Занятость позиций по экранам на период — матрица планнера (§9.2).
-			adm.Get("/occupancy", s.occupancy)
+			// --- только admin клиента ---
+			//
+			// Разделительная линия проведена по СЕКРЕТАМ, а не по «важности»
+			// (§4.3): provision и rotate-token отдают pull-токен экрана,
+			// NATS-креды и лицензионный ключ. Реестр экранов — имущественный
+			// учёт, тоже не операционка.
+			adm.Group(func(ad chi.Router) {
+				ad.Use(s.requireRole(model.RoleAdmin))
 
-			// Кампании (spec_6 §4.2) с гейтом позиционных слотов (spec_6 §5).
-			adm.Get("/campaigns", s.listCampaigns)
-			adm.Post("/campaigns/validate", s.validateHandler) // dry-run для планнера
-			adm.Post("/campaigns", s.saveCampaign)
-			adm.Get("/campaigns/{id}", s.getCampaign)
-			adm.Put("/campaigns/{id}", s.saveCampaignID)
-			adm.Delete("/campaigns/{id}", s.deleteCampaign)
+				ad.Post("/players", s.savePlayer)
+				ad.Put("/players/{id}", s.savePlayerID)
+				ad.Delete("/players/{id}", s.deletePlayer)
+				ad.Get("/players/{id}/provision", s.getProvision)
+				ad.Post("/players/{id}/rotate-token", s.rotateToken)
+
+				ad.Get("/events", s.listEvents) // журнал показывает действия коллег
+
+				// Самообслуживание (spec_18 §9.3): admin клиента заводит
+				// операторов и наблюдателей в своём контуре.
+				ad.Get("/users", s.listUsers)
+				ad.Post("/users", s.createUser)
+				ad.Post("/users/{id}/reset", s.resetUserPassword)
+				ad.Post("/users/{id}/status", s.setUserStatus)
+			})
+
+			// --- никому из клиентов: только владелец ---
+			//
+			// PUT /settings трогает TZ парка, сдвиг часов, publicBaseUrl и
+			// горизонт плана — инфраструктуру, общую на весь хаб (§8.1). Ни
+			// одного ключа, который клиент вправе менять, там нет.
+			adm.With(s.requireOwner).Put("/settings", s.putSettings)
 		})
 	})
 
@@ -151,9 +222,23 @@ func Router(d Deps) http.Handler {
 		r.Handle("/media/*", s.requireMediaAuth(fs))
 	}
 
+	// Режим наблюдения владельца (spec_18 §10): гашение билета и выдача
+	// read-only сессии. Стоит вне /api, потому что владелец открывает эту
+	// ссылку в браузере руками.
+	if d.Auth != nil {
+		r.Get("/admin/owner-view", s.ownerView)
+	}
+
 	// Admin-SPA hub под /admin.
+	//
+	// /admin без слэша — РЕДИРЕКТ, а не отдача index.html. Собранный SPA
+	// ссылается на ассеты относительно (`./assets/…`, base:"./" в vite.config),
+	// и на странице /admin браузер разрешает их в /assets/… — мимо обработчика.
+	// Страница отдавалась с кодом 200 и оставалась пустой: HTML есть, скриптов
+	// нет. По этому адресу ходят руками, и «просто белый экран» не наводит ни
+	// на какую догадку.
 	adminHandler := static.AdminHandler()
-	r.Handle("/admin", adminHandler)
+	r.Handle("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
 	r.Handle("/admin/*", adminHandler)
 	// Корень → admin (у hub нет renderer'а).
 	r.Handle("/", http.RedirectHandler("/admin/", http.StatusFound))

@@ -12,9 +12,10 @@ import (
 
 // --- Partners (рекламодатели, spec_6 §4.2) ---
 
-// ListPartners возвращает всех партнёров, отсортированных по имени.
-func (s *Store) ListPartners() ([]model.Partner, error) {
-	rows, err := s.db.Query(`SELECT id, name FROM partners ORDER BY name`)
+// listPartners возвращает партнёров клиента, отсортированных по имени.
+func (s *Store) listPartners(tenant string) ([]model.Partner, error) {
+	rows, err := s.db.Query(`SELECT id, name, COALESCE(tenant_id,'') FROM partners
+		WHERE tenant_id = ? ORDER BY name`, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -22,7 +23,7 @@ func (s *Store) ListPartners() ([]model.Partner, error) {
 	out := []model.Partner{}
 	for rows.Next() {
 		var p model.Partner
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.TenantID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -30,16 +31,13 @@ func (s *Store) ListPartners() ([]model.Partner, error) {
 	return out, rows.Err()
 }
 
-// SavePartner создаёт/обновляет партнёра (upsert по id).
-func (s *Store) SavePartner(p model.Partner) error {
-	_, err := s.db.Exec(`INSERT INTO partners (id, name) VALUES (?, ?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name`, p.ID, p.Name)
-	return err
-}
-
-// DeletePartner удаляет партнёра; sql.ErrNoRows если нет.
-func (s *Store) DeletePartner(id string) error {
-	res, err := s.db.Exec(`DELETE FROM partners WHERE id = ?`, id)
+// savePartner создаёт/обновляет партнёра клиента (upsert по id).
+func (s *Store) savePartner(tenant string, p model.Partner) error {
+	// tenant_id в SET намеренно отсутствует, а WHERE обязателен — по тем же
+	// причинам, что в savePlayer.
+	res, err := s.db.Exec(`INSERT INTO partners (id, name, tenant_id) VALUES (?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name
+		WHERE partners.tenant_id = excluded.tenant_id`, p.ID, p.Name, tenant)
 	if err != nil {
 		return err
 	}
@@ -49,30 +47,46 @@ func (s *Store) DeletePartner(id string) error {
 	return nil
 }
 
-// GetPartner — партнёр по id; sql.ErrNoRows если нет.
-func (s *Store) GetPartner(id string) (model.Partner, error) {
+// deletePartner удаляет партнёра клиента; sql.ErrNoRows если нет или чужой.
+func (s *Store) deletePartner(tenant, id string) error {
+	res, err := s.db.Exec(`DELETE FROM partners WHERE id = ? AND tenant_id = ?`, id, tenant)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// getPartner — партнёр клиента по id; sql.ErrNoRows если нет или чужой.
+func (s *Store) getPartner(tenant, id string) (model.Partner, error) {
 	var p model.Partner
-	err := s.db.QueryRow(`SELECT id, name FROM partners WHERE id = ?`, id).Scan(&p.ID, &p.Name)
+	err := s.db.QueryRow(`SELECT id, name, COALESCE(tenant_id,'') FROM partners
+		WHERE id = ? AND tenant_id = ?`, id, tenant).Scan(&p.ID, &p.Name, &p.TenantID)
 	return p, err
 }
 
 // PartnerInUse — сколько роликов и кампаний держат партнёра (гейт удаления,
 // spec_6 §4.5: молчаливого каскада нет).
-func (s *Store) PartnerInUse(id string) (assets, campaigns int, err error) {
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM assets WHERE partner_id = ?`, id).Scan(&assets); err != nil {
+func (s *Store) partnerInUse(tenant, id string) (assets, campaigns int, err error) {
+	if err = s.db.QueryRow(`SELECT COUNT(*) FROM assets WHERE partner_id = ? AND tenant_id = ?`,
+		id, tenant).Scan(&assets); err != nil {
 		return
 	}
-	err = s.db.QueryRow(`SELECT COUNT(*) FROM campaigns WHERE partner_id = ?`, id).Scan(&campaigns)
+	err = s.db.QueryRow(`SELECT COUNT(*) FROM campaigns WHERE partner_id = ? AND tenant_id = ?`,
+		id, tenant).Scan(&campaigns)
 	return
 }
 
 // AssetInUse — id scheduled/active кампаний, чей креатив ссылается на ролик
 // (базовым или оверлеем) — гейт удаления ролика (spec_6 §4.5).
-func (s *Store) AssetInUse(id string) ([]string, error) {
+func (s *Store) assetInUse(tenant, id string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT c.id FROM creatives cr
 		JOIN campaigns c ON c.id = cr.campaign_id
 		WHERE (cr.asset_id = ? OR cr.overlay_asset_id = ?)
-		  AND c.status IN ('scheduled','active') ORDER BY c.id`, id, id)
+		  AND c.tenant_id = ?
+		  AND c.status IN ('scheduled','active') ORDER BY c.id`, id, id, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -89,6 +103,10 @@ func (s *Store) AssetInUse(id string) ([]string, error) {
 }
 
 // partnerName возвращает имя партнёра по id; "" если не найден.
+//
+// Тенанта не принимает намеренно: вызывается только с partner_id кампании,
+// уже отфильтрованной по клиенту, — то есть достаётся через проверенного
+// родителя (spec_18 §11.1).
 func (s *Store) partnerName(id string) string {
 	if id == "" {
 		return ""
@@ -100,13 +118,13 @@ func (s *Store) partnerName(id string) string {
 
 // --- Assets (медиатека hub, spec_6 §7) ---
 
-// ListAssets — медиатека; partnerID != "" → только ролики этого партнёра (§7).
-func (s *Store) ListAssets(partnerID string) ([]model.Asset, error) {
-	q := `SELECT id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at
-		FROM assets`
-	args := []any{}
+// listAssets — медиатека клиента; partnerID != "" → только ролики партнёра (§7).
+func (s *Store) listAssets(tenant, partnerID string) ([]model.Asset, error) {
+	q := `SELECT id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at, COALESCE(tenant_id,'')
+		FROM assets WHERE tenant_id = ?`
+	args := []any{tenant}
 	if partnerID != "" {
-		q += ` WHERE partner_id = ?`
+		q += ` AND partner_id = ?`
 		args = append(args, partnerID)
 	}
 	q += ` ORDER BY created_at DESC`
@@ -126,32 +144,41 @@ func (s *Store) ListAssets(partnerID string) ([]model.Asset, error) {
 	return out, rows.Err()
 }
 
-// GetAsset читает один ассет по id; sql.ErrNoRows если нет.
-func (s *Store) GetAsset(id string) (model.Asset, error) {
-	row := s.db.QueryRow(`SELECT id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at
-		FROM assets WHERE id = ?`, id)
+// getAsset читает ассет клиента по id; sql.ErrNoRows если нет или чужой.
+func (s *Store) getAsset(tenant, id string) (model.Asset, error) {
+	row := s.db.QueryRow(`SELECT id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at, COALESCE(tenant_id,'')
+		FROM assets WHERE id = ? AND tenant_id = ?`, id, tenant)
 	return scanAsset(row)
 }
 
-// SaveAsset создаёт/обновляет ассет в БД (upsert по id). Файл на диске управляется Library.
-func (s *Store) SaveAsset(a model.Asset) error {
+// saveAsset создаёт/обновляет ассет клиента (upsert по id). Файл на диске
+// управляется Library.
+func (s *Store) saveAsset(tenant string, a model.Asset) error {
 	created := time.Now().UTC().Format(time.RFC3339)
 	if !a.CreatedAt.IsZero() {
 		created = a.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	_, err := s.db.Exec(`INSERT INTO assets (id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := s.db.Exec(`INSERT INTO assets (id, partner_id, kind, name, path, thumb, sha256, size, width, height, duration_s, dur_sec, created_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET partner_id=excluded.partner_id, kind=excluded.kind, name=excluded.name, path=excluded.path,
 			thumb=excluded.thumb, sha256=excluded.sha256, size=excluded.size,
-			width=excluded.width, height=excluded.height, duration_s=excluded.duration_s, dur_sec=excluded.dur_sec`,
-		a.ID, a.PartnerID, a.Kind, a.Name, a.Path, a.Thumb, a.SHA256, a.Size, a.Width, a.Height, a.DurationS, a.DurSec, created)
-	return err
+			width=excluded.width, height=excluded.height, duration_s=excluded.duration_s, dur_sec=excluded.dur_sec
+		WHERE assets.tenant_id = excluded.tenant_id`,
+		a.ID, a.PartnerID, a.Kind, a.Name, a.Path, a.Thumb, a.SHA256, a.Size, a.Width, a.Height, a.DurationS, a.DurSec, created,
+		tenant)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
-// DeleteAsset удаляет ассет из БД; sql.ErrNoRows если нет.
+// deleteAsset удаляет ассет клиента; sql.ErrNoRows если нет или чужой.
 // Удаление файла с диска — на стороне вызывающего (Library.Remove).
-func (s *Store) DeleteAsset(id string) error {
-	res, err := s.db.Exec(`DELETE FROM assets WHERE id = ?`, id)
+func (s *Store) deleteAsset(tenant, id string) error {
+	res, err := s.db.Exec(`DELETE FROM assets WHERE id = ? AND tenant_id = ?`, id, tenant)
 	if err != nil {
 		return err
 	}
@@ -166,7 +193,7 @@ func scanAsset(sc scanner) (model.Asset, error) {
 	var a model.Asset
 	var created string
 	if err := sc.Scan(&a.ID, &a.PartnerID, &a.Kind, &a.Name, &a.Path, &a.Thumb, &a.SHA256, &a.Size,
-		&a.Width, &a.Height, &a.DurationS, &a.DurSec, &created); err != nil {
+		&a.Width, &a.Height, &a.DurationS, &a.DurSec, &created, &a.TenantID); err != nil {
 		return a, err
 	}
 	if t, err := time.Parse(time.RFC3339, created); err == nil {
@@ -177,10 +204,11 @@ func scanAsset(sc scanner) (model.Asset, error) {
 
 // --- Campaigns (spec_6 §4.2) ---
 
-// ListCampaigns возвращает кампании с креативом, целями и именем партнёра.
-func (s *Store) ListCampaigns() ([]model.Campaign, error) {
+// listCampaigns возвращает кампании клиента с креативом, целями и именем партнёра.
+func (s *Store) listCampaigns(tenant string) ([]model.Campaign, error) {
 	rows, err := s.db.Query(`SELECT id, name, partner_id, contract_slot_id, start_date, end_date,
-		slots_per_player, status, created_at FROM campaigns ORDER BY start_date DESC, created_at DESC`)
+		slots_per_player, status, created_at, COALESCE(tenant_id,'') FROM campaigns
+		WHERE tenant_id = ? ORDER BY start_date DESC, created_at DESC`, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -215,10 +243,11 @@ func (s *Store) ListCampaigns() ([]model.Campaign, error) {
 	return out, nil
 }
 
-// GetCampaign читает одну кампанию целиком; sql.ErrNoRows если нет.
-func (s *Store) GetCampaign(id string) (model.Campaign, error) {
+// getCampaign читает кампанию клиента целиком; sql.ErrNoRows если нет или чужая.
+func (s *Store) getCampaign(tenant, id string) (model.Campaign, error) {
 	row := s.db.QueryRow(`SELECT id, name, partner_id, contract_slot_id, start_date, end_date,
-		slots_per_player, status, created_at FROM campaigns WHERE id = ?`, id)
+		slots_per_player, status, created_at, COALESCE(tenant_id,'') FROM campaigns
+		WHERE id = ? AND tenant_id = ?`, id, tenant)
 	c, err := scanCampaign(row)
 	if err != nil {
 		return c, err
@@ -233,9 +262,9 @@ func (s *Store) GetCampaign(id string) (model.Campaign, error) {
 	return c, nil
 }
 
-// SaveCampaign создаёт/обновляет кампанию с креативом и целями (в транзакции).
-// Гейт конфликтов (spec_6 §5) применяется на уровне API до вызова.
-func (s *Store) SaveCampaign(c model.Campaign) error {
+// saveCampaign создаёт/обновляет кампанию клиента с креативом и целями (в
+// транзакции). Гейт конфликтов (spec_6 §5) применяется на уровне API до вызова.
+func (s *Store) saveCampaign(tenant string, c model.Campaign) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -246,14 +275,24 @@ func (s *Store) SaveCampaign(c model.Campaign) error {
 	if !c.CreatedAt.IsZero() {
 		created = c.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	if _, err := tx.Exec(`INSERT INTO campaigns (id, name, partner_id, contract_slot_id, start_date, end_date,
-		slots_per_player, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	// tenant_id в ON CONFLICT намеренно отсутствует: правка кампании не
+	// переносит её между клиентами (см. SavePlayer).
+	res, err := tx.Exec(`INSERT INTO campaigns (id, name, partner_id, contract_slot_id, start_date, end_date,
+		slots_per_player, status, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, partner_id=excluded.partner_id,
 			contract_slot_id=excluded.contract_slot_id, start_date=excluded.start_date,
-			end_date=excluded.end_date, slots_per_player=excluded.slots_per_player, status=excluded.status`,
+			end_date=excluded.end_date, slots_per_player=excluded.slots_per_player, status=excluded.status
+		WHERE campaigns.tenant_id = excluded.tenant_id`,
 		c.ID, c.Name, c.PartnerID, c.ContractSlotID, c.StartDate, c.EndDate,
-		c.SlotsPerPlayer, c.Status, created); err != nil {
+		c.SlotsPerPlayer, c.Status, created, tenant)
+	if err != nil {
 		return err
+	}
+	// Ноль затронутых строк = id занят кампанией ЧУЖОГО клиента (сработал WHERE
+	// выше). Без этой проверки метод возвращал бы nil, ничего не записав, а
+	// хендлер отвечал бы 200 с пустым объектом (см. savePlayer).
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
 	}
 
 	// Креатив: заменяем целиком (один на кампанию).
@@ -304,10 +343,10 @@ func (s *Store) SaveCampaign(c model.Campaign) error {
 	return tx.Commit()
 }
 
-// DeleteCampaign удаляет кампанию (каскад на цели и креатив через ON DELETE CASCADE).
-// sql.ErrNoRows если кампания не найдена.
-func (s *Store) DeleteCampaign(id string) error {
-	res, err := s.db.Exec(`DELETE FROM campaigns WHERE id = ?`, id)
+// deleteCampaign удаляет кампанию клиента (каскад на цели и креатив через
+// ON DELETE CASCADE). sql.ErrNoRows если не найдена или чужая.
+func (s *Store) deleteCampaign(tenant, id string) error {
+	res, err := s.db.Exec(`DELETE FROM campaigns WHERE id = ? AND tenant_id = ?`, id, tenant)
 	if err != nil {
 		return err
 	}
@@ -319,18 +358,19 @@ func (s *Store) DeleteCampaign(id string) error {
 
 // MarkCampaignsActive переводит scheduled → active (spec_6 §4.2): кампания
 // становится активной, когда её расписание реально доставлено на экран.
-func (s *Store) MarkCampaignsActive(ids []string) error {
+func (s *Store) markCampaignsActive(tenant string, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	ph := make([]string, len(ids))
-	args := make([]any, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, tenant)
 	for i, id := range ids {
 		ph[i] = "?"
-		args[i] = id
+		args = append(args, id)
 	}
 	_, err := s.db.Exec(`UPDATE campaigns SET status = 'active'
-		WHERE status = 'scheduled' AND id IN (`+strings.Join(ph, ",")+`)`, args...)
+		WHERE tenant_id = ? AND status = 'scheduled' AND id IN (`+strings.Join(ph, ",")+`)`, args...)
 	return err
 }
 
@@ -338,15 +378,16 @@ func (s *Store) MarkCampaignsActive(ids []string) error {
 // чья endDate строго раньше today (spec_6 §4.2). Вызывается суточным ролловером.
 // scheduled захватываем тоже: кампания не была доставлена до истечения периода —
 // она уже не может выйти в эфир, смысла оставаться scheduled нет.
-func (s *Store) MarkCampaignsCompleted(today string) error {
+func (s *Store) markCampaignsCompleted(tenant, today string) error {
 	_, err := s.db.Exec(`UPDATE campaigns SET status = 'completed'
-		WHERE status IN ('scheduled','active') AND end_date < ?`, today)
+		WHERE tenant_id = ? AND status IN ('scheduled','active') AND end_date < ?`, tenant, today)
 	return err
 }
 
-// SetCampaignStatus меняет статус (напр. отмена освобождает брони в компиляции).
-func (s *Store) SetCampaignStatus(id, status string) error {
-	res, err := s.db.Exec(`UPDATE campaigns SET status = ? WHERE id = ?`, status, id)
+// setCampaignStatus меняет статус (напр. отмена освобождает брони в компиляции).
+func (s *Store) setCampaignStatus(tenant, id, status string) error {
+	res, err := s.db.Exec(`UPDATE campaigns SET status = ? WHERE id = ? AND tenant_id = ?`,
+		status, id, tenant)
 	if err != nil {
 		return err
 	}
@@ -414,7 +455,7 @@ func (s *Store) targetsFor(campaignID string) ([]model.CampaignTarget, error) {
 // BookingsForPlayers возвращает посуточные брони (позиция, день) на указанных
 // плеерах из scheduled/active кампаний (кроме excludeCampaignID) в периоде
 // [start,end] — вход движка конфликтов (spec_6 §5) и матрицы занятости.
-func (s *Store) BookingsForPlayers(playerIDs []string, excludeCampaignID, start, end string) ([]plan.Booking, error) {
+func (s *Store) bookingsForPlayers(tenant string, playerIDs []string, excludeCampaignID, start, end string) ([]plan.Booking, error) {
 	if len(playerIDs) == 0 {
 		return nil, nil
 	}
@@ -424,12 +465,13 @@ func (s *Store) BookingsForPlayers(playerIDs []string, excludeCampaignID, start,
 		ph[i] = "?"
 		args = append(args, id)
 	}
-	args = append(args, excludeCampaignID, start, end)
+	args = append(args, tenant, excludeCampaignID, start, end)
 	q := `SELECT t.player_id, t.slot_pos, t.day, c.id, c.partner_id, COALESCE(p.name,'')
 		FROM campaign_targets t
 		JOIN campaigns c ON c.id = t.campaign_id
 		LEFT JOIN partners p ON p.id = c.partner_id
 		WHERE t.player_id IN (` + strings.Join(ph, ",") + `)
+		  AND c.tenant_id = ?
 		  AND c.status IN ('scheduled','active') AND c.id != ?
 		  AND t.day >= ? AND t.day <= ?`
 	rows, err := s.db.Query(q, args...)
@@ -454,7 +496,7 @@ func scanCampaign(sc scanner) (model.Campaign, error) {
 	var c model.Campaign
 	var created string
 	if err := sc.Scan(&c.ID, &c.Name, &c.PartnerID, &c.ContractSlotID, &c.StartDate, &c.EndDate,
-		&c.SlotsPerPlayer, &c.Status, &created); err != nil {
+		&c.SlotsPerPlayer, &c.Status, &created, &c.TenantID); err != nil {
 		return c, err
 	}
 	if t, err := time.Parse(time.RFC3339, created); err == nil {

@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -35,7 +37,17 @@ func ctEq(a, b string) bool {
 func (s *server) requirePlayerAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		p, err := s.d.Store.GetPlayer(id)
+		// Плеер про клиентов не знает и не должен узнать (spec_18 §2.4): тенант
+		// выводится ИЗ СТРОКИ ПЛЕЕРА, а не из запроса. Дальше по цепочке всё
+		// идёт уже через Scoped, поэтому кампания чужого клиента физически не
+		// может попасть в план этого экрана.
+		tenant, err := s.d.Store.TenantOfPlayer(id)
+		if err != nil {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
+			return
+		}
+		sc := s.d.Store.For(tenant)
+		p, err := sc.GetPlayer(id)
 		if err != nil {
 			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 			return
@@ -51,7 +63,7 @@ func (s *server) requirePlayerAuth(next http.Handler) http.Handler {
 			writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "player token mismatch", nil)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, withScope(r, sc))
 	})
 }
 
@@ -73,32 +85,70 @@ func (s *server) requireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-// requireMediaAuth — гейт файл-сервера /media/* (spec_7.9 §3.3). Активен только
-// когда задан --media-token: тогда bearer обязан быть либо media-token, либо
-// валидным pull-токеном любого плеера парка («свой среди парка» — медиа не
-// секретны per-player). Анонимный доступ → 401. Без --media-token — открыт
-// (dev/доверенная сеть; превью admin грузятся <img>-тегами без заголовков).
+// requireMediaAuth — гейт файл-сервера /media/* (spec_7.9 §3.3, spec_18 §7.4).
+//
+// ⚠️ Здесь была межклиентская дыра, и её стоит помнить. Прежняя версия
+// принимала pull-токен ЛЮБОГО плеера парка; в комментарии это было записано
+// прямым текстом: «свой среди парка» — медиа не секретны per-player. Для
+// одноклиентского хаба это было верно. С появлением клиентов это стало чтением
+// чужого: экран клиента B, зная путь, скачивал креатив клиента A. Путь
+// неугадываем, но он не секрет — он едет в плане и виден в админке.
+//
+// Теперь предъявитель обязан принадлежать тому же клиенту, что и файл:
+//
+//	media-token   — владелец, доступ ко всему;
+//	pull-токен    — только к файлам своего клиента;
+//	сессия        — только к файлам своего клиента (превью в админке).
+//
+// Без --media-token гейт выключен целиком (dev/доверенная сеть).
 func (s *server) requireMediaAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.d.MediaToken == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Владельческий токен — сквозной доступ, тенант не проверяется.
 		tok := bearerToken(r.Header.Get("Authorization"))
-		if tok == "" {
-			writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing media token", nil)
-			return
-		}
-		if ctEq(tok, s.d.MediaToken) {
+		if tok != "" && ctEq(tok, s.d.MediaToken) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if _, ok := s.d.Store.PlayerIDByToken(tok); ok {
-			next.ServeHTTP(w, r)
+
+		tenant, ok := s.mediaRequester(r, tok)
+		if !ok {
+			writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid media token", nil)
 			return
 		}
-		writeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid media token", nil)
+		// Путь запроса → ассет → его клиент. Не совпало или файла нет — 404, а
+		// не 403: чужой объект обязан быть неотличим от несуществующего (§6.4).
+		rel := strings.TrimPrefix(r.URL.Path, "/media/")
+		owner, err := s.d.Store.TenantOfAssetPath(rel)
+		if err != nil || owner != tenant {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+// mediaRequester определяет клиента, от имени которого пришёл запрос за файлом:
+// по pull-токену экрана либо по сессии пользователя.
+func (s *server) mediaRequester(r *http.Request, tok string) (string, bool) {
+	if tok != "" {
+		if id, ok := s.d.Store.PlayerIDByToken(tok); ok {
+			tenant, err := s.d.Store.TenantOfPlayer(id)
+			return tenant, err == nil
+		}
+		return "", false
+	}
+	if s.d.Auth == nil {
+		return "", false
+	}
+	ident, err := s.d.Auth.Resolve(s.sessionToken(r), time.Now())
+	if err != nil {
+		return "", false
+	}
+	return ident.User.TenantID, true
 }
 
 // ensurePullToken генерирует pull-токен для pull-плеера, если его ещё нет

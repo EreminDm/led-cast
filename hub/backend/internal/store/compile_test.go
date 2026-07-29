@@ -14,22 +14,22 @@ func TestCompilePlaylistOrderOverlayAndDate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "p5", AdSlots: 14}))
-	must(st.SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
-	must(st.SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1"}))
-	must(st.SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2"}))
-	must(st.SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov"}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", AdSlots: 14}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov"}))
 
 	// Pepsi standard @#1 (весь июль).
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Pepsi", PartnerID: "pepsi", ContractSlotID: "K-1",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeStandard, AssetID: "a1", DurSec: 8, Fit: "cover"},
 		Targets:  []model.CampaignTarget{{PlayerID: "p5", SlotPos: 1}},
 	}))
 	// Fanta alpha_overlay @#2 (10–20 июля).
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c2", Name: "Fanta", PartnerID: "fanta", ContractSlotID: "K-2",
 		StartDate: "2026-07-10", EndDate: "2026-07-20", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeAlphaOverlay, AssetID: "a2", OverlayAssetID: "ov", DurSec: 6},
@@ -37,7 +37,7 @@ func TestCompilePlaylistOrderOverlayAndDate(t *testing.T) {
 	}))
 
 	// 15 июля — обе активны, порядок по позиции.
-	pl, err := st.CompilePlaylist("p5", "2026-07-15")
+	pl, err := scopedOf(st).CompilePlaylist("p5", "2026-07-15")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,12 +68,12 @@ func TestCompilePlaylistOrderOverlayAndDate(t *testing.T) {
 	}
 
 	// 5 июля — только Pepsi (Fanta ещё не началась).
-	early, _ := st.CompilePlaylist("p5", "2026-07-05")
+	early, _ := scopedOf(st).CompilePlaylist("p5", "2026-07-05")
 	if len(early.Items) != 1 || early.Items[0].PartnerID != "pepsi" {
 		t.Fatalf("2026-07-05 should have only Pepsi, got %+v", early.Items)
 	}
 	// 1 августа — вне сроков обеих → пусто.
-	empty, _ := st.CompilePlaylist("p5", "2026-08-01")
+	empty, _ := scopedOf(st).CompilePlaylist("p5", "2026-08-01")
 	if len(empty.Items) != 0 {
 		t.Fatalf("2026-08-01 should be empty, got %d", len(empty.Items))
 	}

@@ -11,7 +11,13 @@ import (
 // Player — экран в реестре hub (spec_6 §4.1). id совпадает с player.json.id
 // плеера (spec_5 §4) для сквозной привязки аналитики.
 type Player struct {
-	ID       string `json:"id"`
+	ID string `json:"id"`
+	// TenantID — клиент-владелец (spec_18 §11.1). json:"-" намеренно: наружу
+	// поле не уходит (клиент видит только своё, показывать нечего) и внутрь не
+	// принимается — иначе клиент A, прислав чужой tenantId, положил бы объект в
+	// чужой контур. decodeJSON работает с DisallowUnknownFields, так что
+	// попытка его передать вернёт 400 сама собой (§6.2).
+	TenantID string `json:"-"`
 	Name     string `json:"name"`
 	City     string `json:"city"`
 	Timezone string `json:"timezone,omitempty"` // IANA-таймзона экрана для местного времени виджетов (spec_15 §6); пусто = TZ парка
@@ -149,14 +155,18 @@ func NormalizeScreen(in []ScreenBlock) []ScreenBlock {
 
 // Partner — рекламодатель (Pepsi, Fanta…). Ключ share of voice (spec_5/§4.2).
 type Partner struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID string `json:"id"`
+	// TenantID — клиент-владелец (spec_18 §11.1); см. Player.TenantID.
+	TenantID string `json:"-"`
+	Name     string `json:"name"`
 }
 
 // Asset — ролик в медиатеке hub (spec_6 §7), принадлежит партнёру (§4.5).
 // Хранится «как есть» (без перекодирования): плеер нормализует при приёме.
 type Asset struct {
-	ID        string    `json:"id"`
+	ID string `json:"id"`
+	// TenantID — клиент-владелец (spec_18 §11.1); см. Player.TenantID.
+	TenantID  string    `json:"-"`
 	PartnerID string    `json:"partnerId"` // владелец ролика; '' только у legacy-ассетов
 	Kind      string    `json:"kind"`      // video | image | alpha_video (по ffprobe)
 	Name      string    `json:"name"`      // оригинальное имя файла
@@ -640,7 +650,9 @@ const (
 
 // Campaign — рекламная кампания (spec_6 §4.2).
 type Campaign struct {
-	ID             string           `json:"id"`
+	ID string `json:"id"`
+	// TenantID — клиент-владелец (spec_18 §11.1); см. Player.TenantID.
+	TenantID       string           `json:"-"`
 	Name           string           `json:"name"`
 	PartnerID      string           `json:"partnerId"`
 	PartnerName    string           `json:"partnerName"` // денормализовано для UI/атрибуции

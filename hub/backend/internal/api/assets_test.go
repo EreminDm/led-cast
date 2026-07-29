@@ -19,7 +19,8 @@ func newTestEnv(t *testing.T) (http.Handler, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return Router(Deps{Store: st}), st
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{})), st
 }
 
 // TestAssetPartnerGates — ревизия 2 spec_6 (§4.5, §5.5): ролик принадлежит
@@ -42,9 +43,9 @@ func TestAssetPartnerGates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
-	must(st.SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
-	must(st.SaveAsset(model.Asset{ID: "a-pepsi", PartnerID: "pepsi", Kind: "video", Name: "pepsi.mp4", DurSec: 15}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a-pepsi", PartnerID: "pepsi", Kind: "video", Name: "pepsi.mp4", DurSec: 15}))
 	if rr := do(t, h, "POST", "/api/players", "", `{"id":"p1","name":"Экран 1","adSlots":14}`); rr.Code != 200 {
 		t.Fatalf("register player: %d %s", rr.Code, rr.Body)
 	}

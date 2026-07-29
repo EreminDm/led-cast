@@ -18,7 +18,7 @@ import (
 //
 // serverTime/generatedAt заполняет вызывающий (у него hubclock) — в revision они
 // не входят. publicBaseURL пуст → в манифесте только относительный path.
-func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBaseURL string) (model.PlanBundle, error) {
+func (s *Store) compileBundle(tenant, playerID, from string, horizonDays int, publicBaseURL string) (model.PlanBundle, error) {
 	if horizonDays < 1 {
 		horizonDays = model.DefaultPlanHorizonDays
 	}
@@ -30,7 +30,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 
 	// Конфиг плеера — источник ёмкости слотов (spec_10) и разрешения экрана (spec_8).
 	// Ошибка/нет плеера → adSlots=0 (плеер деградирует до плоского списка без сетки).
-	pconf, pconfErr := s.GetPlayer(playerID)
+	pconf, pconfErr := s.getPlayer(tenant, playerID)
 	adSlots := 0
 	if pconfErr == nil {
 		adSlots = pconf.AdSlots
@@ -62,7 +62,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 		if a, ok := assetCache[hubAssetID]; ok {
 			return a
 		}
-		a, err := s.GetAsset(hubAssetID)
+		a, err := s.getAsset(tenant, hubAssetID)
 		if err != nil {
 			assetCache[hubAssetID] = nil
 			return nil
@@ -204,7 +204,7 @@ func (s *Store) CompileBundle(playerID, from string, horizonDays int, publicBase
 
 	for i := 0; i < horizonDays; i++ {
 		date := start.AddDate(0, 0, i).Format("2006-01-02")
-		pl, err := s.CompilePlaylist(playerID, date)
+		pl, err := s.compilePlaylist(tenant, playerID, date)
 		if err != nil {
 			return model.PlanBundle{}, err
 		}

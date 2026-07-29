@@ -12,8 +12,12 @@ import (
 )
 
 // listPartners — GET /api/partners: список всех партнёров, отсортированных по имени.
-func (s *server) listPartners(w http.ResponseWriter, _ *http.Request) {
-	ps, err := s.d.Store.ListPartners()
+func (s *server) listPartners(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	ps, err := sc.ListPartners()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list partners failed")
 		return
@@ -23,6 +27,10 @@ func (s *server) listPartners(w http.ResponseWriter, _ *http.Request) {
 
 // savePartner — POST /api/partners: создать/обновить партнёра (upsert по id).
 func (s *server) savePartner(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var p model.Partner
 	if err := decodeJSON(r, &p); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
@@ -32,7 +40,7 @@ func (s *server) savePartner(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "partner id and name required", nil)
 		return
 	}
-	if err := s.d.Store.SavePartner(p); err != nil {
+	if err := sc.SavePartner(p); err != nil {
 		writeError(w, http.StatusInternalServerError, "save partner failed")
 		return
 	}
@@ -43,8 +51,12 @@ func (s *server) savePartner(w http.ResponseWriter, r *http.Request) {
 // Гейт (spec_6 §4.5): у партнёра не должно остаться роликов и кампаний —
 // молчаливого каскада нет.
 func (s *server) deletePartner(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	assets, campaigns, err := s.d.Store.PartnerInUse(id)
+	assets, campaigns, err := sc.PartnerInUse(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "partner usage check failed")
 		return
@@ -55,7 +67,7 @@ func (s *server) deletePartner(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"assets": assets, "campaigns": campaigns})
 		return
 	}
-	if err := s.d.Store.DeletePartner(id); err != nil {
+	if err := sc.DeletePartner(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "partner not found", nil)
 			return

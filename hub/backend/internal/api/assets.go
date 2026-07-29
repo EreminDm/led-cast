@@ -14,7 +14,11 @@ import (
 // listAssets — GET /api/assets[?partnerId=]: медиатека; с partnerId — только
 // ролики этого партнёра (spec_6 §7, канонично для UI — /partners/{id}/assets).
 func (s *server) listAssets(w http.ResponseWriter, r *http.Request) {
-	as, err := s.d.Store.ListAssets(r.URL.Query().Get("partnerId"))
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	as, err := sc.ListAssets(r.URL.Query().Get("partnerId"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list assets failed")
 		return
@@ -24,12 +28,16 @@ func (s *server) listAssets(w http.ResponseWriter, r *http.Request) {
 
 // partnerAssets — GET /api/partners/{id}/assets: личная библиотека партнёра.
 func (s *server) partnerAssets(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	if _, err := s.d.Store.GetPartner(id); err != nil {
+	if _, err := sc.GetPartner(id); err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "partner not found", nil)
 		return
 	}
-	as, err := s.d.Store.ListAssets(id)
+	as, err := sc.ListAssets(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list assets failed")
 		return
@@ -41,12 +49,16 @@ func (s *server) partnerAssets(w http.ResponseWriter, r *http.Request) {
 // ролика в библиотеку партнёра (spec_6 §4.5/§7). Файл сохраняется «как есть»
 // (плеер нормализует при приёме) + probe/sha256/thumb.
 func (s *server) uploadAsset(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	partnerID := r.FormValue("partnerId")
 	if partnerID == "" {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "partnerId required: ролик принадлежит партнёру", nil)
 		return
 	}
-	if _, err := s.d.Store.GetPartner(partnerID); err != nil {
+	if _, err := sc.GetPartner(partnerID); err != nil {
 		writeAPIError(w, http.StatusUnprocessableEntity, "UNKNOWN_PARTNER", "partner not found: "+partnerID, nil)
 		return
 	}
@@ -86,7 +98,7 @@ func (s *server) uploadAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	asset.PartnerID = partnerID
-	if err := s.d.Store.SaveAsset(asset); err != nil {
+	if err := sc.SaveAsset(asset); err != nil {
 		s.d.Media.Remove(asset)
 		writeError(w, http.StatusInternalServerError, "save asset failed")
 		return
@@ -97,14 +109,18 @@ func (s *server) uploadAsset(w http.ResponseWriter, r *http.Request) {
 // deleteAsset — DELETE /api/assets/{id}: проверяет, что ролик не используется
 // active/scheduled кампаниями, удаляет из БД, затем с диска (spec_6 §4.5).
 func (s *server) deleteAsset(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	a, err := s.d.Store.GetAsset(id)
+	a, err := sc.GetAsset(id)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "asset not found", nil)
 		return
 	}
 	// Гейт (spec_6 §4.5): ролик активной/запланированной кампании не удаляем.
-	if used, err := s.d.Store.AssetInUse(id); err != nil {
+	if used, err := sc.AssetInUse(id); err != nil {
 		writeError(w, http.StatusInternalServerError, "asset usage check failed")
 		return
 	} else if len(used) > 0 {
@@ -113,7 +129,7 @@ func (s *server) deleteAsset(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"campaigns": used})
 		return
 	}
-	if err := s.d.Store.DeleteAsset(id); err != nil {
+	if err := sc.DeleteAsset(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "asset not found", nil)
 			return

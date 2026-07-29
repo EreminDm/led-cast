@@ -76,8 +76,12 @@ type rtCalContent struct {
 // недельный план экрана (CompileBundle — план у hub) + статусы слотов из последнего
 // отчёта плеера (notReady). Зеркало /api/plan/week плеера, собранное на hub.
 func (s *server) getPlayerRuntimeCalendar(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	if _, err := s.d.Store.GetPlayer(id); err != nil {
+	if _, err := sc.GetPlayer(id); err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
 	}
@@ -87,12 +91,12 @@ func (s *server) getPlayerRuntimeCalendar(w http.ResponseWriter, r *http.Request
 		return
 	}
 	today := s.d.Clock.Today()
-	bundle, err := s.d.Store.CompileBundle(id, today, cfg.PlanHorizonDays, cfg.PublicBaseURL)
+	bundle, err := sc.CompileBundle(id, today, cfg.PlanHorizonDays, cfg.PublicBaseURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "compile plan failed: "+err.Error())
 		return
 	}
-	rt, hasRT, _ := s.d.Store.GetRuntime(id)
+	rt, hasRT, _ := sc.GetRuntime(id)
 	nr := parseNotReady(rt.MediaDetail)
 
 	resp := rtCalResp{

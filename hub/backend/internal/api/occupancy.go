@@ -27,6 +27,10 @@ type playerOccupancy struct {
 // каждому запрошенному экрану (матрица планнера, spec_6 §9.2). exclude —
 // редактируемая кампания (её собственные брони не считаются занятостью).
 func (s *server) occupancy(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	q := r.URL.Query()
 	var players []string
 	for _, p := range strings.Split(q.Get("players"), ",") {
@@ -52,7 +56,7 @@ func (s *server) occupancy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bookings, err := s.d.Store.BookingsForPlayers(players, q.Get("exclude"), start, end)
+	bookings, err := sc.BookingsForPlayers(players, q.Get("exclude"), start, end)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "load bookings failed: "+err.Error())
 		return
@@ -71,7 +75,7 @@ func (s *server) occupancy(w http.ResponseWriter, r *http.Request) {
 		if po.Occupied == nil {
 			po.Occupied = []slotBooking{}
 		}
-		if p, err := s.d.Store.GetPlayer(pid); err == nil {
+		if p, err := sc.GetPlayer(pid); err == nil {
 			po.Name = p.Name
 			po.AdSlots = p.AdSlots
 		}

@@ -88,9 +88,13 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "reload clock failed: "+err.Error())
 		return
 	}
-	// Смена TZ/сдвига/URL/горизонта меняет окно и revision плана → nudge всему
-	// pull-парку, чтобы экраны перезабрали бандл (spec_7.3 §5).
-	s.d.Notifier.NudgeFleet(notify.ReasonSettings)
+	// Смена TZ/сдвига/URL/горизонта меняет окно и revision плана → nudge
+	// pull-паркам, чтобы экраны перезабрали бандл (spec_7.3 §5).
+	//
+	// Настройки общие на хаб (spec_18 §8.1), поэтому обход по клиентам здесь
+	// уместен: это операция владельца, а не клиента. Явный цикл вместо прежнего
+	// NudgeFleet — чтобы «разбудить весь парк» осталось видимым действием.
+	s.nudgeAllTenants(notify.ReasonSettings)
 	// Возвращаем нормализованные значения (trim URL, clamp горизонта) из БД.
 	saved, _ := s.d.Store.GetSettings()
 	writeJSON(w, http.StatusOK, saved)

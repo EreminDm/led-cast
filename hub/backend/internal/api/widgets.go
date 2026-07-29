@@ -41,13 +41,17 @@ func (s *server) adminWeather(w http.ResponseWriter, r *http.Request) {
 // город экрана (player.City); ?city= переопределяет (для citySource=fixed). Плеер
 // поллит независимо от плана и кэширует локально (офлайн-устойчивость).
 func (s *server) playerWeather(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	if !s.d.Weather.Enabled() {
 		writeError(w, http.StatusServiceUnavailable, "weather service not configured")
 		return
 	}
 	city := strings.TrimSpace(r.URL.Query().Get("city"))
 	if city == "" {
-		p, err := s.d.Store.GetPlayer(chi.URLParam(r, "id"))
+		p, err := sc.GetPlayer(chi.URLParam(r, "id"))
 		if err != nil {
 			writeError(w, http.StatusNotFound, "player not found")
 			return

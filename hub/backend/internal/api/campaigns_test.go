@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"ledcasthub/internal/auth"
 	"ledcasthub/internal/store"
 )
 
@@ -18,7 +19,8 @@ func newTestHandler(t *testing.T, token string) http.Handler {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return Router(Deps{Store: st, APIToken: token})
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{APIToken: token}))
 }
 
 func do(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
@@ -30,6 +32,10 @@ func do(t *testing.T, h http.Handler, method, path, token, body string) *httptes
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	// Админский API под сессией (spec_18 §7): прикладываем куку и CSRF.
+	// Параметр token остался для владельческих ручек (PUT /settings, §8.1).
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieDev, Value: testSessionTok})
+	req.Header.Set("X-CSRF-Token", testCSRF())
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
@@ -77,15 +83,28 @@ func TestAutoAssignCoexistHTTP(t *testing.T) {
 	}
 }
 
-func TestTokenAuth(t *testing.T) {
+// TestSessionRequired — админский API закрыт без сессии, ЦЕЛИКОМ.
+//
+// Пришло на смену TestTokenAuth, который проверял снятый requireToken. Тот
+// пропускал все GET явным списком, поэтому весь парк, кампании и партнёры
+// читались анонимно даже при заданном токене (spec_18 §2.1). Теперь чтения
+// закрыты наравне с записями.
+func TestSessionRequired(t *testing.T) {
 	h := newTestHandler(t, "secret")
+
+	for _, path := range []string{"/api/players", "/api/campaigns", "/api/partners", "/api/runtime"} {
+		if rr := doSess(t, h, "GET", path, "", ""); rr.Code != 401 {
+			t.Errorf("GET %s без сессии = %d, ожидался 401", path, rr.Code)
+		}
+	}
+	if rr := doSess(t, h, "POST", "/api/players", "", `{"id":"p1","name":"p1"}`); rr.Code != 401 {
+		t.Errorf("POST без сессии = %d, ожидался 401", rr.Code)
+	}
+	// С сессией admin — работает.
 	if rr := do(t, h, "GET", "/api/players", "", ""); rr.Code != 200 {
-		t.Fatalf("GET should be open, got %d", rr.Code)
+		t.Errorf("GET с сессией = %d, ожидался 200", rr.Code)
 	}
-	if rr := do(t, h, "POST", "/api/players", "", `{"id":"p1","name":"p1"}`); rr.Code != 401 {
-		t.Fatalf("POST without token should be 401, got %d", rr.Code)
-	}
-	if rr := do(t, h, "POST", "/api/players", "secret", `{"id":"p1","name":"p1"}`); rr.Code != 200 {
-		t.Fatalf("POST with token should be 200, got %d %s", rr.Code, rr.Body)
+	if rr := do(t, h, "POST", "/api/players", "", `{"id":"p1","name":"p1"}`); rr.Code != 200 {
+		t.Errorf("POST с сессией admin = %d, ожидался 200: %s", rr.Code, rr.Body)
 	}
 }

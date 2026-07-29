@@ -14,11 +14,16 @@ import (
 	"ledcasthub/internal/model"
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/plan"
+	"ledcasthub/internal/store"
 )
 
 // listCampaigns — GET /api/campaigns: список всех кампаний с креативами и целями.
-func (s *server) listCampaigns(w http.ResponseWriter, _ *http.Request) {
-	cs, err := s.d.Store.ListCampaigns()
+func (s *server) listCampaigns(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	cs, err := sc.ListCampaigns()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list campaigns failed")
 		return
@@ -28,7 +33,11 @@ func (s *server) listCampaigns(w http.ResponseWriter, _ *http.Request) {
 
 // getCampaign — GET /api/campaigns/{id}: одна кампания целиком (с креативом и целями).
 func (s *server) getCampaign(w http.ResponseWriter, r *http.Request) {
-	c, err := s.d.Store.GetCampaign(chi.URLParam(r, "id"))
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	c, err := sc.GetCampaign(chi.URLParam(r, "id"))
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "campaign not found", nil)
 		return
@@ -39,28 +48,36 @@ func (s *server) getCampaign(w http.ResponseWriter, r *http.Request) {
 // saveCampaign — POST /api/campaigns: создать/обновить кампанию.
 // Гейт конфликтов слотов (spec_6 §5) добавляется в T6.3.
 func (s *server) saveCampaign(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var c model.Campaign
 	if err := decodeJSON(r, &c); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
 		return
 	}
-	s.persistCampaign(w, c)
+	s.persistCampaign(w, sc, c)
 }
 
 // saveCampaignID — PUT /api/campaigns/{id}: id из пути авторитетнее тела.
 func (s *server) saveCampaignID(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var c model.Campaign
 	if err := decodeJSON(r, &c); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
 		return
 	}
 	c.ID = chi.URLParam(r, "id")
-	s.persistCampaign(w, c)
+	s.persistCampaign(w, sc, c)
 }
 
 // persistCampaign — общий путь создания/обновления: принудительный статус системы
 // → гейт принадлежности контента → гейт конфликтов → сохранение → авто-раздача.
-func (s *server) persistCampaign(w http.ResponseWriter, c model.Campaign) {
+func (s *server) persistCampaign(w http.ResponseWriter, sc *store.Scoped, c model.Campaign) {
 	if msg := validateCampaign(&c); msg != "" {
 		writeAPIError(w, http.StatusUnprocessableEntity, "INVALID_CAMPAIGN", msg, nil)
 		return
@@ -68,7 +85,7 @@ func (s *server) persistCampaign(w http.ResponseWriter, c model.Campaign) {
 	// Статусом управляет система (spec_6 §4.2): новая кампания всегда
 	// scheduled; scheduled → active выставляет успешная раздача (§8).
 	// Через API статус не меняется — при апдейте сохраняется текущий.
-	if existing, err := s.d.Store.GetCampaign(c.ID); err == nil {
+	if existing, err := sc.GetCampaign(c.ID); err == nil {
 		c.Status = existing.Status
 	} else {
 		c.Status = model.CampaignScheduled
@@ -83,14 +100,14 @@ func (s *server) persistCampaign(w http.ResponseWriter, c model.Campaign) {
 	}
 	// Гейт принадлежности контента (spec_6 §5.5): ролики креатива обязаны
 	// принадлежать партнёру кампании — серверная гарантия инварианта UI.
-	if code, msg, extra := s.checkCreativeOwnership(c); code != "" {
+	if code, msg, extra := s.checkCreativeOwnership(sc, c); code != "" {
 		writeAPIError(w, http.StatusUnprocessableEntity, code, msg, extra)
 		return
 	}
 	// Гейт конфликтов слотов (spec_6 §5) — только для бронирующих статусов;
 	// draft слоты не резервирует.
 	if c.Status == model.CampaignScheduled || c.Status == model.CampaignActive {
-		report, assigned, unknown, err := s.gateCampaign(c)
+		report, assigned, unknown, err := s.gateCampaign(sc, c)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "conflict check failed: "+err.Error())
 			return
@@ -108,20 +125,29 @@ func (s *server) persistCampaign(w http.ResponseWriter, c model.Campaign) {
 		}
 		c.Targets = assigned // назначенные позиции из движка
 	}
-	if err := s.d.Store.SaveCampaign(c); err != nil {
+	if err := sc.SaveCampaign(c); err != nil {
+		// id занят кампанией чужого клиента → «нет такой» (spec_18 §6.4).
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "campaign not found", nil)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "save campaign failed: "+err.Error())
 		return
 	}
-	saved, _ := s.d.Store.GetCampaign(c.ID)
+	saved, _ := sc.GetCampaign(c.ID)
 	affected := distinctPlayers(saved.Targets)
-	s.triggerResync(affected)                          // spec_6 §8: on-change push (--auto-sync)
-	s.nudgePull(affected, notify.ReasonCampaignChange) // spec_7.3 §5: pull-плееры
+	s.triggerResync(sc, affected)                          // spec_6 §8: on-change push (--auto-sync)
+	s.nudgePull(sc, affected, notify.ReasonCampaignChange) // spec_7.3 §5: pull-плееры
 	writeJSON(w, http.StatusOK, saved)
 }
 
 // validateHandler — POST /api/campaigns/validate: dry-run гейта (spec_6 §5.3).
 // Возвращает поплеерный отчёт с предлагаемыми позициями, без записи.
 func (s *server) validateHandler(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var c model.Campaign
 	if err := decodeJSON(r, &c); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
@@ -131,7 +157,7 @@ func (s *server) validateHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusUnprocessableEntity, "INVALID_CAMPAIGN", msg, nil)
 		return
 	}
-	report, _, unknown, err := s.gateCampaign(c)
+	report, _, unknown, err := s.gateCampaign(sc, c)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "conflict check failed: "+err.Error())
 		return
@@ -147,12 +173,12 @@ func (s *server) validateHandler(w http.ResponseWriter, r *http.Request) {
 // gateCampaign прогоняет кампанию через движок конфликтов (spec_6 §5): собирает
 // ёмкости целевых плееров и существующие брони, возвращает отчёт + назначенные
 // позиции (для сохранения) + список неизвестных плееров.
-func (s *server) gateCampaign(c model.Campaign) (plan.Report, []model.CampaignTarget, []string, error) {
+func (s *server) gateCampaign(sc *store.Scoped, c model.Campaign) (plan.Report, []model.CampaignTarget, []string, error) {
 	players := distinctPlayers(c.Targets)
 	adSlots := map[string]int{}
 	var unknown []string
 	for _, pid := range players {
-		p, err := s.d.Store.GetPlayer(pid)
+		p, err := sc.GetPlayer(pid)
 		if err != nil {
 			unknown = append(unknown, pid)
 			continue
@@ -166,7 +192,7 @@ func (s *server) gateCampaign(c model.Campaign) (plan.Report, []model.CampaignTa
 	if len(unknown) > 0 {
 		return plan.Report{}, nil, unknown, nil
 	}
-	bookings, err := s.d.Store.BookingsForPlayers(players, c.ID, c.StartDate, c.EndDate)
+	bookings, err := sc.BookingsForPlayers(players, c.ID, c.StartDate, c.EndDate)
 	if err != nil {
 		return plan.Report{}, nil, nil, err
 	}
@@ -181,12 +207,12 @@ func (s *server) gateCampaign(c model.Campaign) (plan.Report, []model.CampaignTa
 
 // checkCreativeOwnership — гейт spec_6 §5.5: базовый и оверлей-ролики креатива
 // принадлежат партнёру кампании. "" = ок, иначе (code, message, extra).
-func (s *server) checkCreativeOwnership(c model.Campaign) (string, string, map[string]any) {
+func (s *server) checkCreativeOwnership(sc *store.Scoped, c model.Campaign) (string, string, map[string]any) {
 	if c.Creative == nil {
 		return "", "", nil
 	}
 	for _, assetID := range c.Creative.CreativeAssetIDs() {
-		a, err := s.d.Store.GetAsset(assetID)
+		a, err := sc.GetAsset(assetID)
 		if err != nil {
 			return "UNKNOWN_ASSET", "asset not found: " + assetID,
 				map[string]any{"assetId": assetID}
@@ -228,17 +254,21 @@ func flattenAssigned(r plan.Report) []model.CampaignTarget {
 // deleteCampaign — DELETE /api/campaigns/{id}: удаляет кампанию и освобождает
 // посуточные брони. Completed-кампании защищены от удаления (COMPLETED_IMMUTABLE).
 func (s *server) deleteCampaign(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
 	// Собрать затронутые плееры до удаления — их плейлисты надо пересобрать.
 	var affected []string
-	if c, err := s.d.Store.GetCampaign(id); err == nil {
+	if c, err := sc.GetCampaign(id); err == nil {
 		if c.Status == model.CampaignCompleted {
 			writeAPIError(w, http.StatusUnprocessableEntity, "COMPLETED_IMMUTABLE", "completed campaigns cannot be deleted", nil)
 			return
 		}
 		affected = distinctPlayers(c.Targets)
 	}
-	if err := s.d.Store.DeleteCampaign(id); err != nil {
+	if err := sc.DeleteCampaign(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "campaign not found", nil)
 			return
@@ -246,8 +276,8 @@ func (s *server) deleteCampaign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "delete campaign failed")
 		return
 	}
-	s.triggerResync(affected)                          // spec_6 §8: on-change push (--auto-sync)
-	s.nudgePull(affected, notify.ReasonCampaignChange) // spec_7.3 §5: pull-плееры
+	s.triggerResync(sc, affected)                          // spec_6 §8: on-change push (--auto-sync)
+	s.nudgePull(sc, affected, notify.ReasonCampaignChange) // spec_7.3 §5: pull-плееры
 	w.WriteHeader(http.StatusNoContent)
 }
 

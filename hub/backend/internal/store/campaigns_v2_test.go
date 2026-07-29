@@ -18,10 +18,10 @@ func TestCreativeV2RoundTripAndLegacyMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p1", Name: "p1", AdSlots: 12}))
-	must(st.SavePartner(model.Partner{ID: "pp", Name: "PP"}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p1", Name: "p1", AdSlots: 12}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pp", Name: "PP"}))
 	for _, id := range []string{"ru", "kz", "fx", "badge"} {
-		must(st.SaveAsset(model.Asset{ID: id, Kind: "video", Name: id, PartnerID: "pp"}))
+		must(scopedOf(st).SaveAsset(model.Asset{ID: id, Kind: "video", Name: id, PartnerID: "pp"}))
 	}
 
 	cr := &model.Creative{
@@ -38,14 +38,14 @@ func TestCreativeV2RoundTripAndLegacyMirror(t *testing.T) {
 			{ID: "L3", Placement: model.AlphaFullscreen, Source: model.AlphaSourceAPI, APIURL: "https://x/y"},
 		},
 	}
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Multi", PartnerID: "pp", StartDate: "2026-07-01", EndDate: "2026-07-31",
 		SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: cr,
 		Targets:  []model.CampaignTarget{{PlayerID: "p1", SlotPos: 1}},
 	}))
 
-	got, err := st.GetCampaign("c1")
+	got, err := scopedOf(st).GetCampaign("c1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestCreativeV2RoundTripAndLegacyMirror(t *testing.T) {
 	}
 
 	// Компилятор (legacy-путь) работает: assetId и overlay из зеркала, dur_sec слота.
-	pl, err := st.CompilePlaylist("p1", "2026-07-15")
+	pl, err := scopedOf(st).CompilePlaylist("p1", "2026-07-15")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,19 +100,19 @@ func TestLegacyCreativeInputSynthesizesV2(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p1", Name: "p1", AdSlots: 12}))
-	must(st.SavePartner(model.Partner{ID: "pp", Name: "PP"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1", PartnerID: "pp"}))
-	must(st.SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov", PartnerID: "pp"}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p1", Name: "p1", AdSlots: 12}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pp", Name: "PP"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1", PartnerID: "pp"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov", PartnerID: "pp"}))
 
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Legacy", PartnerID: "pp", StartDate: "2026-07-01", EndDate: "2026-07-31",
 		SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeAlphaOverlay, AssetID: "a1", OverlayAssetID: "ov", DurSec: 6},
 		Targets:  []model.CampaignTarget{{PlayerID: "p1", SlotPos: 1}},
 	}))
 
-	got, err := st.GetCampaign("c1")
+	got, err := scopedOf(st).GetCampaign("c1")
 	if err != nil {
 		t.Fatal(err)
 	}

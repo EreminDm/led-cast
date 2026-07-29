@@ -18,19 +18,19 @@ func seedBundleFixture(t *testing.T, st *Store) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14}))
-	must(st.SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
-	must(st.SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1.mp4", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8, Width: 1920, Height: 1080}))
-	must(st.SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2.mp4", Path: "lib/a2.mp4", SHA256: "sha-a2", Size: 200, DurSec: 6, Width: 1920, Height: 1080}))
-	must(st.SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov.webm", Path: "lib/ov.webm", SHA256: "sha-ov", Size: 50, DurSec: 6, Width: 1920, Height: 1080}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "pepsi", Name: "Pepsi"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "fanta", Name: "Fanta"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", Kind: "video", Name: "a1.mp4", Path: "lib/a1.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8, Width: 1920, Height: 1080}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a2", Kind: "video", Name: "a2.mp4", Path: "lib/a2.mp4", SHA256: "sha-a2", Size: 200, DurSec: 6, Width: 1920, Height: 1080}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "ov", Kind: "alpha_video", Name: "ov.webm", Path: "lib/ov.webm", SHA256: "sha-ov", Size: 50, DurSec: 6, Width: 1920, Height: 1080}))
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c1", Name: "Pepsi", PartnerID: "pepsi", ContractSlotID: "K-1",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeStandard, AssetID: "a1", DurSec: 8, Fit: "cover"},
 		Targets:  []model.CampaignTarget{{PlayerID: "p5", SlotPos: 1}},
 	}))
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c2", Name: "Fanta", PartnerID: "fanta", ContractSlotID: "K-2",
 		StartDate: "2026-07-10", EndDate: "2026-07-20", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeAlphaOverlay, AssetID: "a2", OverlayAssetID: "ov", DurSec: 6, Fit: "cover"},
@@ -43,7 +43,7 @@ func TestCompileBundleShapeAndDedup(t *testing.T) {
 	seedBundleFixture(t, st)
 
 	// 14–16 июля: обе кампании активны все три дня.
-	b, err := st.CompileBundle("p5", "2026-07-14", 3, "")
+	b, err := scopedOf(st).CompileBundle("p5", "2026-07-14", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,15 +114,15 @@ func TestCompileBundleV2VersionsAndAlpha(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "p6", Name: "p6", Mode: model.PlayerModePull, AdSlots: 12, Width: 1080, Height: 1920}))
-	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
-	must(st.SaveAsset(model.Asset{ID: "a1", PartnerID: "kro", Kind: "video", Name: "ru.mp4", Path: "lib/ru.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8, Width: 1080, Height: 1920}))
-	must(st.SaveAsset(model.Asset{ID: "a3", PartnerID: "kro", Kind: "video", Name: "kz.mp4", Path: "lib/kz.mp4", SHA256: "sha-a3", Size: 120, DurSec: 10, Width: 1080, Height: 1920}))
-	must(st.SaveAsset(model.Asset{ID: "ov", PartnerID: "kro", Kind: "alpha_video", Name: "fx.webm", Path: "lib/fx.webm", SHA256: "sha-ov", Size: 40, DurSec: 8}))
-	must(st.SaveAsset(model.Asset{ID: "a4", PartnerID: "kro", Kind: "alpha_video", Name: "badge.webm", Path: "lib/badge.webm", SHA256: "sha-a4", Size: 30, DurSec: 6}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p6", Name: "p6", Mode: model.PlayerModePull, AdSlots: 12, Width: 1080, Height: 1920}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a1", PartnerID: "kro", Kind: "video", Name: "ru.mp4", Path: "lib/ru.mp4", SHA256: "sha-a1", Size: 100, DurSec: 8, Width: 1080, Height: 1920}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a3", PartnerID: "kro", Kind: "video", Name: "kz.mp4", Path: "lib/kz.mp4", SHA256: "sha-a3", Size: 120, DurSec: 10, Width: 1080, Height: 1920}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "ov", PartnerID: "kro", Kind: "alpha_video", Name: "fx.webm", Path: "lib/fx.webm", SHA256: "sha-ov", Size: 40, DurSec: 8}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "a4", PartnerID: "kro", Kind: "alpha_video", Name: "badge.webm", Path: "lib/badge.webm", SHA256: "sha-a4", Size: 30, DurSec: 6}))
 
 	quad := model.Quad{TL: model.Point{X: 80, Y: 120}, TR: model.Point{X: 520, Y: 90}, BR: model.Point{X: 540, Y: 760}, BL: model.Point{X: 60, Y: 800}}
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "cv", Name: "Kro multi", PartnerID: "kro", ContractSlotID: "K-9",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{
@@ -137,7 +137,7 @@ func TestCompileBundleV2VersionsAndAlpha(t *testing.T) {
 		Targets: []model.CampaignTarget{{PlayerID: "p6", SlotPos: 3}},
 	}))
 
-	b, err := st.CompileBundle("p6", "2026-07-15", 1, "")
+	b, err := scopedOf(st).CompileBundle("p6", "2026-07-15", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,13 +182,13 @@ func TestCompileBundleTimeWidget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "pw", Name: "pw", Mode: model.PlayerModePull, AdSlots: 12, Timezone: "Europe/Moscow"}))
-	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
-	must(st.SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
-	must(st.SaveAsset(model.Asset{ID: "morning", PartnerID: "kro", Kind: "video", Name: "morning.mp4", Path: "lib/morning.mp4", SHA256: "sha-morning", Size: 90, DurSec: 8}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "pw", Name: "pw", Mode: model.PlayerModePull, AdSlots: 12, Timezone: "Europe/Moscow"}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "morning", PartnerID: "kro", Kind: "video", Name: "morning.mp4", Path: "lib/morning.mp4", SHA256: "sha-morning", Size: 90, DurSec: 8}))
 	// day-ролик НЕ загружаем в медиатеку → окно должно выпасть.
 
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "cw", Name: "Kro time", PartnerID: "kro", ContractSlotID: "K-1",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{
@@ -204,7 +204,7 @@ func TestCompileBundleTimeWidget(t *testing.T) {
 		Targets: []model.CampaignTarget{{PlayerID: "pw", SlotPos: 2}},
 	}))
 
-	b, err := st.CompileBundle("pw", "2026-07-15", 1, "")
+	b, err := scopedOf(st).CompileBundle("pw", "2026-07-15", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +245,13 @@ func TestCompileBundleTemperatureWidget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(st.SavePlayer(model.Player{ID: "pt", Name: "pt", Mode: model.PlayerModePull, AdSlots: 12}))
-	must(st.SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
-	must(st.SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
-	must(st.SaveAsset(model.Asset{ID: "warm", PartnerID: "kro", Kind: "video", Name: "warm.mp4", Path: "lib/warm.mp4", SHA256: "sha-warm", Size: 90, DurSec: 8}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "pt", Name: "pt", Mode: model.PlayerModePull, AdSlots: 12}))
+	must(scopedOf(st).SavePartner(model.Partner{ID: "kro", Name: "Kro"}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "base", PartnerID: "kro", Kind: "video", Name: "base.mp4", Path: "lib/base.mp4", SHA256: "sha-base", Size: 100, DurSec: 8}))
+	must(scopedOf(st).SaveAsset(model.Asset{ID: "warm", PartnerID: "kro", Kind: "video", Name: "warm.mp4", Path: "lib/warm.mp4", SHA256: "sha-warm", Size: 90, DurSec: 8}))
 	// hot-ролик НЕ загружаем → порог должен выпасть.
 
-	must(st.SaveCampaign(model.Campaign{
+	must(scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "ct", Name: "Kro temp", PartnerID: "kro", ContractSlotID: "K-2",
 		StartDate: "2026-07-01", EndDate: "2026-07-31", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{
@@ -270,7 +270,7 @@ func TestCompileBundleTemperatureWidget(t *testing.T) {
 		Targets: []model.CampaignTarget{{PlayerID: "pt", SlotPos: 2}},
 	}))
 
-	b, err := st.CompileBundle("pt", "2026-07-15", 1, "")
+	b, err := scopedOf(st).CompileBundle("pt", "2026-07-15", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestCompileBundleEmptyDaysIncluded(t *testing.T) {
 	seedBundleFixture(t, st)
 
 	// 30 июля..1 авг: 30–31 июля только Pepsi, 1 авг — вне сроков обеих (пусто).
-	b, err := st.CompileBundle("p5", "2026-07-30", 3, "")
+	b, err := scopedOf(st).CompileBundle("p5", "2026-07-30", 3, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestCompileBundleRevisionStabilityAndChange(t *testing.T) {
 	seedBundleFixture(t, st)
 
 	rev := func(from string, days int) string {
-		b, err := st.CompileBundle("p5", from, days, "")
+		b, err := scopedOf(st).CompileBundle("p5", from, days, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -341,7 +341,7 @@ func TestCompileBundleRevisionStabilityAndChange(t *testing.T) {
 	}
 	// Изменение брони кампании → revision меняется.
 	before := rev("2026-07-14", 3)
-	if err := st.SaveCampaign(model.Campaign{
+	if err := scopedOf(st).SaveCampaign(model.Campaign{
 		ID: "c2", Name: "Fanta", PartnerID: "fanta", ContractSlotID: "K-2",
 		StartDate: "2026-07-10", EndDate: "2026-07-12", SlotsPerPlayer: 1, Status: model.CampaignScheduled,
 		Creative: &model.Creative{Kind: model.CreativeAlphaOverlay, AssetID: "a2", OverlayAssetID: "ov", DurSec: 6, Fit: "cover"},
@@ -359,7 +359,7 @@ func TestCompileBundlePublicBaseURLAndClamp(t *testing.T) {
 	seedBundleFixture(t, st)
 
 	// public_base_url задан (с хвостовым слэшем) → абсолютные url в манифесте.
-	b, err := st.CompileBundle("p5", "2026-07-15", 0, "https://hub.example.com/")
+	b, err := scopedOf(st).CompileBundle("p5", "2026-07-15", 0, "https://hub.example.com/")
 	if err != nil {
 		t.Fatal(err)
 	}

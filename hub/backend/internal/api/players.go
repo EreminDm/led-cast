@@ -15,52 +15,93 @@ import (
 	"ledcasthub/internal/model"
 	"ledcasthub/internal/notify"
 	"ledcasthub/internal/playerapi"
+	"ledcasthub/internal/store"
 )
 
 // listPlayers — GET /api/players: список всех плееров реестра, отсортированных по имени.
-func (s *server) listPlayers(w http.ResponseWriter, _ *http.Request) {
-	ps, err := s.d.Store.ListPlayers()
+func (s *server) listPlayers(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	ps, err := sc.ListPlayers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list players failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, ps)
+	writeJSON(w, http.StatusOK, redactPlayers(r, ps))
 }
 
 // getPlayer — GET /api/players/{id}: один плеер по id.
 func (s *server) getPlayer(w http.ResponseWriter, r *http.Request) {
-	p, err := s.d.Store.GetPlayer(chi.URLParam(r, "id"))
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	p, err := sc.GetPlayer(chi.URLParam(r, "id"))
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, redactPlayer(r, p))
+}
+
+// redactPlayer вычищает секреты экрана из ответа по роли (spec_18 §8).
+//
+// Делается ЗДЕСЬ, а не в SPA: скрытие поля на фронте — подсказка пользователю, а
+// не защита. Оператор кампаний, открывший DevTools, увидел бы всё.
+//
+// PullToken не упомянут: у него json:"-", он не сериализуется никогда и уезжает
+// только в провижн-бандле, который сам под ролью admin.
+func redactPlayer(r *http.Request, p model.Player) model.Player {
+	if id, ok := identityFrom(r); ok && id.User.Role == model.RoleAdmin {
+		return p
+	}
+	p.APIToken = ""   // bearer самого плеера (push-режим) — секрет
+	p.LicenseKey = "" // не секрет по spec_17 §5, но и не дело оператора кампаний
+	return p
+}
+
+func redactPlayers(r *http.Request, ps []model.Player) []model.Player {
+	out := make([]model.Player, len(ps))
+	for i, p := range ps {
+		out[i] = redactPlayer(r, p)
+	}
+	return out
 }
 
 // savePlayer — POST /api/players: создать/обновить (upsert по id).
 func (s *server) savePlayer(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var p model.Player
 	if err := decodeJSON(r, &p); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
 		return
 	}
-	s.upsertPlayer(w, p)
+	s.upsertPlayer(w, sc, p)
 }
 
 // savePlayerID — PUT /api/players/{id}: id из пути авторитетнее тела.
 func (s *server) savePlayerID(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	var p model.Player
 	if err := decodeJSON(r, &p); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "bad json: "+err.Error(), nil)
 		return
 	}
 	p.ID = chi.URLParam(r, "id")
-	s.upsertPlayer(w, p)
+	s.upsertPlayer(w, sc, p)
 }
 
 // upsertPlayer нормализует плеер, проверяет уникальность имени и адреса и сохраняет.
 // Реестр hub — единая точка истины: два плеера не могут иметь одинаковый baseUrl или имя.
-func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
+func (s *server) upsertPlayer(w http.ResponseWriter, sc *store.Scoped, p model.Player) {
 	if p.ID == "" || p.Name == "" {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "player id and name required", nil)
 		return
@@ -83,6 +124,15 @@ func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
 			"id плеера должен подходить под ^[A-Za-z0-9_-]+$ (subject-safe для NATS)", nil)
 		return
 	}
+	// Квота экранов (spec_18 §9.5): в реестре не больше экранов, чем активных
+	// лицензий у клиента. Проверяется ТОЛЬКО на создании — существующие экраны
+	// не трогаем, даже если квота потом упала.
+	if _, err := sc.GetPlayer(p.ID); err != nil {
+		if msg, over := s.quotaExceeded(sc); over {
+			writeAPIError(w, http.StatusConflict, "SCREEN_QUOTA_EXCEEDED", msg, nil)
+			return
+		}
+	}
 	// Экран (spec_8): разрешение задаётся парой (оба 0 = не задано), в разумных
 	// пределах; блоки нормализуем к известному набору. Экран задан, а блоки пусты
 	// → берём все.
@@ -104,7 +154,7 @@ func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
 	}
 	// Реестр hub — единая точка истины по парку: адрес и имя экрана уникальны
 	// (два разных id не могут смотреть на один плеер или называться одинаково).
-	others, err := s.d.Store.ListPlayers()
+	others, err := sc.ListPlayers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list players failed")
 		return
@@ -127,7 +177,7 @@ func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
 	// Сохранить created_at и pull-токен, если плеер уже есть (upsert перезаписывает
 	// pull_token значением из p — иначе токен затёрся бы при каждом сохранении из
 	// админки, где он не приходит с клиента: json:"-", spec_7.9 §3.1).
-	if existing, err := s.d.Store.GetPlayer(p.ID); err == nil {
+	if existing, err := sc.GetPlayer(p.ID); err == nil {
 		p.CreatedAt = existing.CreatedAt
 		p.PullToken = existing.PullToken
 		if p.Status == "" {
@@ -139,17 +189,29 @@ func (s *server) upsertPlayer(w http.ResponseWriter, p model.Player) {
 	}
 	// pull-плеер получает крипто-стойкий токен при создании / переключении в pull.
 	ensurePullToken(&p)
-	if err := s.d.Store.SavePlayer(p); err != nil {
+	if err := sc.SavePlayer(p); err != nil {
+		// sql.ErrNoRows от savePlayer означает «такой id занят ЧУЖИМ экраном»
+		// (WHERE на DO UPDATE не сработал). Наружу это обязано выглядеть как
+		// «нет такого», а не как внутренняя ошибка: 500 подсказал бы, что id
+		// существует (spec_18 §6.4).
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "save player failed: "+err.Error())
 		return
 	}
-	saved, _ := s.d.Store.GetPlayer(p.ID)
+	saved, _ := sc.GetPlayer(p.ID)
 	writeJSON(w, http.StatusOK, saved)
 }
 
 // deletePlayer — DELETE /api/players/{id}: удалить плеер из реестра.
 func (s *server) deletePlayer(w http.ResponseWriter, r *http.Request) {
-	if err := s.d.Store.DeletePlayer(chi.URLParam(r, "id")); err != nil {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	if err := sc.DeletePlayer(chi.URLParam(r, "id")); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 			return
@@ -188,26 +250,34 @@ func (s *server) playerZones(w http.ResponseWriter, r *http.Request) {
 // pingPlayer — POST /api/players/{id}/ping: проверить доступность плеера сейчас
 // и обновить статус (spec_6 §4.1).
 func (s *server) pingPlayer(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	p, err := s.d.Store.GetPlayer(id)
+	p, err := sc.GetPlayer(id)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
 	}
 	status, seen := pingResult(r, p)
-	if err := s.d.Store.SetPlayerStatus(id, status, seen); err != nil {
+	if err := sc.SetPlayerStatus(id, status, seen); err != nil {
 		writeError(w, http.StatusInternalServerError, "update status failed")
 		return
 	}
-	updated, _ := s.d.Store.GetPlayer(id)
+	updated, _ := sc.GetPlayer(id)
 	writeJSON(w, http.StatusOK, updated)
 }
 
 // playerPlaylist — GET /api/players/{id}/playlist?date=YYYY-MM-DD: собранный
 // рекламный плейлист плеера на день (spec_6 §6). date по умолчанию — сегодня.
 func (s *server) playerPlaylist(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	if _, err := s.d.Store.GetPlayer(id); err != nil {
+	if _, err := sc.GetPlayer(id); err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
 	}
@@ -218,7 +288,7 @@ func (s *server) playerPlaylist(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid date (want YYYY-MM-DD)", nil)
 		return
 	}
-	pl, err := s.d.Store.CompilePlaylist(id, date)
+	pl, err := sc.CompilePlaylist(id, date)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "compile failed: "+err.Error())
 		return
@@ -230,8 +300,12 @@ func (s *server) playerPlaylist(w http.ResponseWriter, r *http.Request) {
 // плеера (spec_7.2 §4) для pull-раздачи. from по умолчанию — дата hub; горизонт —
 // из настроек. Медиа адресуются по sha256, serverTime — из hubclock (7.1).
 func (s *server) playerPlan(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	p, err := s.d.Store.GetPlayer(id)
+	p, err := sc.GetPlayer(id)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
@@ -257,7 +331,7 @@ func (s *server) playerPlan(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid from (want YYYY-MM-DD)", nil)
 		return
 	}
-	bundle, err := s.d.Store.CompileBundle(id, from, cfg.PlanHorizonDays, cfg.PublicBaseURL)
+	bundle, err := sc.CompileBundle(id, from, cfg.PlanHorizonDays, cfg.PublicBaseURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "compile bundle failed: "+err.Error())
 		return
@@ -281,11 +355,15 @@ func (s *server) playerPlan(w http.ResponseWriter, r *http.Request) {
 // экрана с гарантией уникальности по реестру (spec_7.3 §3.1). Помощник формы:
 // оператор не подбирает допустимый id вручную.
 func (s *server) genPlayerID(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	base := slugify(r.URL.Query().Get("from"))
 	if base == "" {
 		base = "screen-" + shortRand()
 	}
-	players, err := s.d.Store.ListPlayers()
+	players, err := sc.ListPlayers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list players failed")
 		return
@@ -356,4 +434,31 @@ func pingResult(r *http.Request, p model.Player) (string, *time.Time) {
 	}
 	now := time.Now().UTC()
 	return model.PlayerOnline, &now
+}
+
+// quotaExceeded сообщает, исчерпана ли квота экранов клиента (spec_18 §9.5).
+//
+// Три граничных случая решены в пользу клиента, и это не мягкость, а инвариант
+// «разграничение доступа не гасит работу»:
+//
+//	квота неизвестна (ни одной синхронизации) → НЕ ограничиваем. Иначе наша
+//	  недоступность запрещает клиенту работать — наказывать его за нашу аварию
+//	  нельзя;
+//	квота упала ниже числа экранов (лицензию отозвали) → существующие экраны
+//	  живут, блокируется только создание. Удалять чужие данные из-за отзыва мы
+//	  не вправе, а экран без лицензии и так замораживается (spec_17 §8);
+//	экран удалили и заводят заново → проходит: считаются строки в реестре, а не
+//	  выпуски за всю историю.
+func (s *server) quotaExceeded(sc *store.Scoped) (string, bool) {
+	t, err := sc.Tenant()
+	if err != nil || t.ScreenQuota == model.ScreenQuotaUnknown {
+		return "", false
+	}
+	have, err := sc.CountPlayers()
+	if err != nil || have < t.ScreenQuota {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"Активных лицензий: %d, экранов заведено: %d. Чтобы добавить ещё один экран, обратитесь к поставщику.",
+		t.ScreenQuota, have), true
 }

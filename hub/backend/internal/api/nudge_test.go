@@ -14,7 +14,7 @@ import (
 // recNotifier — фейковый Notifier: записывает вызовы для проверки триггеров.
 type recNotifier struct {
 	players []recCall // NudgePlayers
-	fleet   []string  // NudgeFleet reasons
+	fleet   []recCall // NudgeTenant: ids = [tenantID]
 	single  []recCall // NudgePlayer
 }
 type recCall struct {
@@ -28,8 +28,10 @@ func (r *recNotifier) NudgePlayer(id, _ string, reason string) {
 func (r *recNotifier) NudgePlayers(ids []string, reason string) {
 	r.players = append(r.players, recCall{ids, reason})
 }
-func (r *recNotifier) NudgeFleet(reason string) { r.fleet = append(r.fleet, reason) }
-func (r *recNotifier) Close()                   {}
+func (r *recNotifier) NudgeTenant(tenantID, reason string) {
+	r.fleet = append(r.fleet, recCall{[]string{tenantID}, reason})
+}
+func (r *recNotifier) Close() {}
 
 func newNudgeServer(t *testing.T) (http.Handler, *store.Store, *recNotifier) {
 	t.Helper()
@@ -41,7 +43,8 @@ func newNudgeServer(t *testing.T) (http.Handler, *store.Store, *recNotifier) {
 	cfg, _ := st.GetSettings()
 	clk, _ := hubclock.New(cfg.TZ, cfg.ClockOffsetSec)
 	rec := &recNotifier{}
-	return Router(Deps{Store: st, Clock: clk, Notifier: rec, APIToken: "tok"}), st, rec
+	seedAdminSession(t, st)
+	return Router(withAuth(st, Deps{Clock: clk, Notifier: rec, APIToken: "tok"})), st, rec
 }
 
 func TestNudgeOnCampaignChangeExcludesPush(t *testing.T) {
@@ -53,8 +56,8 @@ func TestNudgeOnCampaignChangeExcludesPush(t *testing.T) {
 		}
 	}
 	// Один pull-плеер и один push — кампания таргетит обоих.
-	must(st.SavePlayer(model.Player{ID: "p5", Name: "pull5", Mode: model.PlayerModePull, AdSlots: 14}))
-	must(st.SavePlayer(model.Player{ID: "pushx", Name: "push-x", Mode: model.PlayerModePush, BaseURL: "http://10.0.0.9:8080", AdSlots: 14}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "pull5", Mode: model.PlayerModePull, AdSlots: 14}))
+	must(scopedOf(st).SavePlayer(model.Player{ID: "pushx", Name: "push-x", Mode: model.PlayerModePush, BaseURL: "http://10.0.0.9:8080", AdSlots: 14}))
 
 	body := `{"name":"Pepsi","startDate":"2026-07-01","endDate":"2026-07-31","status":"scheduled","targets":[{"playerId":"p5"},{"playerId":"pushx"}]}`
 	if w := do(t, h, "POST", "/api/campaigns", "tok", body); w.Code != 200 {
@@ -77,14 +80,16 @@ func TestNudgeFleetOnSettingsChange(t *testing.T) {
 	if w := do(t, h, "PUT", "/api/settings", "tok", `{"tz":"UTC"}`); w.Code != 200 {
 		t.Fatalf("put settings: %d %s", w.Code, w.Body)
 	}
+	// Смена общей настройки будит парки ВСЕХ клиентов, но обходом по тенантам,
+	// а не одним «разбудить всё» (spec_18 §6.6.1).
 	found := false
 	for _, r := range rec.fleet {
-		if r == "settings" {
+		if r.reason == "settings" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("expected NudgeFleet(settings), got %v", rec.fleet)
+		t.Fatalf("expected NudgeTenant(settings), got %v", rec.fleet)
 	}
 }
 
@@ -126,7 +131,7 @@ func TestGenPlayerID(t *testing.T) {
 		t.Fatalf("slug: got %q want ekran-5-abaya", id)
 	}
 	// Уникальность: занятый slug получает суффикс.
-	if err := st.SavePlayer(model.Player{ID: "scr", Name: "scr", AdSlots: 14}); err != nil {
+	if err := scopedOf(st).SavePlayer(model.Player{ID: "scr", Name: "scr", AdSlots: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if id := get("scr"); id != "scr-2" {
@@ -140,10 +145,10 @@ func TestGenPlayerID(t *testing.T) {
 
 func TestPlanNudgeSourceRevisionMatchesBundle(t *testing.T) {
 	st := openTempViaAPI(t)
-	if err := st.SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14}); err != nil {
+	if err := scopedOf(st).SavePlayer(model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SavePlayer(model.Player{ID: "pushx", Name: "pushx", Mode: model.PlayerModePush, AdSlots: 14}); err != nil {
+	if err := scopedOf(st).SavePlayer(model.Player{ID: "pushx", Name: "pushx", Mode: model.PlayerModePush, AdSlots: 14}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := st.GetSettings()
@@ -155,7 +160,7 @@ func TestPlanNudgeSourceRevisionMatchesBundle(t *testing.T) {
 		t.Fatal("pull player revision must resolve")
 	}
 	// Тот же CompileBundle, что и эндпоинт /plan → та же revision (критерий 4).
-	b, err := st.CompileBundle("p5", clk.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
+	b, err := scopedOf(st).CompileBundle("p5", clk.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +174,10 @@ func TestPlanNudgeSourceRevisionMatchesBundle(t *testing.T) {
 	if _, ok := src.PullPlayerRevision("nope"); ok {
 		t.Fatal("unknown player must not resolve")
 	}
-	// Флот содержит только pull.
-	ids := src.PullPlayerIDs()
+	// Парк клиента содержит только pull.
+	ids := src.PullPlayerIDsFor(st.DefaultTenantID())
 	if len(ids) != 1 || ids[0] != "p5" {
-		t.Fatalf("PullPlayerIDs: %v", ids)
+		t.Fatalf("PullPlayerIDsFor: %v", ids)
 	}
 }
 

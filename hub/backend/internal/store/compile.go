@@ -10,7 +10,7 @@ import (
 // активные на date кампании (scheduled/active, start≤date≤end) → сортировка по
 // позиции слота → CompiledItem с атрибуцией. Кампании без креатива/ассета
 // пропускаются. date — "YYYY-MM-DD" (ISO-строки сравниваются лексикографически).
-func (s *Store) CompilePlaylist(playerID, date string) (model.CompiledPlaylist, error) {
+func (s *Store) compilePlaylist(tenant, playerID, date string) (model.CompiledPlaylist, error) {
 	pl := model.CompiledPlaylist{
 		ID:       model.CompiledPlaylistID,
 		PlayerID: playerID,

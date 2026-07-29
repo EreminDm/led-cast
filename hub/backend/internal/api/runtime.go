@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"ledcasthub/internal/model"
+	"ledcasthub/internal/store"
 )
 
 // defaultPullOffline — pull-плеер offline, если репорт старше (≈3× heartbeat 7.7).
@@ -57,8 +58,12 @@ type reportBody struct {
 // pull-плеера. Только для pull; сохраняет рантайм, ставит online, помечает
 // кампании дня active при подтверждённом воспроизведении.
 func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	p, err := s.d.Store.GetPlayer(id)
+	p, err := sc.GetPlayer(id)
 	if err != nil {
 		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "player not found", nil)
 		return
@@ -101,20 +106,20 @@ func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
 		HubNow:            body.HubNow,
 		ReportedAt:        now,
 	}
-	if err := s.d.Store.UpsertRuntime(rt); err != nil {
+	if err := sc.UpsertRuntime(rt); err != nil {
 		writeError(w, http.StatusInternalServerError, "save runtime failed: "+err.Error())
 		return
 	}
 	// pull-плеер онлайн: свежесть репорта = живость (пинг для него недоступен).
-	if err := s.d.Store.SetPlayerStatus(id, model.PlayerOnline, &now); err != nil {
+	if err := sc.SetPlayerStatus(id, model.PlayerOnline, &now); err != nil {
 		slog.Warn("set player online failed", "player", id, "err", err)
 	}
 
 	// Кампании дня → active, если плеер подтвердил воспроизведение актуального плана.
 	if body.Playing.Active && body.Playing.Date != "" && body.Plan.AppliedRevision != "" {
-		if rev, ok := s.currentPlanRevision(id); ok && rev == body.Plan.AppliedRevision {
-			if ids, err := s.d.Store.CampaignIDsForPlayerDate(id, body.Playing.Date); err == nil && len(ids) > 0 {
-				if err := s.d.Store.MarkCampaignsActive(ids); err != nil {
+		if rev, ok := s.currentPlanRevision(sc, id); ok && rev == body.Plan.AppliedRevision {
+			if ids, err := sc.CampaignIDsForPlayerDate(id, body.Playing.Date); err == nil && len(ids) > 0 {
+				if err := sc.MarkCampaignsActive(ids); err != nil {
 					slog.Warn("mark campaigns active from report failed", "player", id, "err", err)
 				}
 			}
@@ -124,12 +129,12 @@ func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
 }
 
 // currentPlanRevision — revision текущего бандла плеера (spec_7.2), как отдаёт /plan.
-func (s *server) currentPlanRevision(playerID string) (string, bool) {
+func (s *server) currentPlanRevision(sc *store.Scoped, playerID string) (string, bool) {
 	cfg, err := s.d.Store.GetSettings()
 	if err != nil {
 		return "", false
 	}
-	b, err := s.d.Store.CompileBundle(playerID, s.d.Clock.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
+	b, err := sc.CompileBundle(playerID, s.d.Clock.Today(), cfg.PlanHorizonDays, cfg.PublicBaseURL)
 	if err != nil {
 		return "", false
 	}
@@ -175,8 +180,12 @@ func (s *server) toRuntimeView(rt model.PlayerRuntime, now time.Time) runtimeVie
 }
 
 // listRuntime — GET /api/runtime: рантайм по всему pull-парку (для дашборда).
-func (s *server) listRuntime(w http.ResponseWriter, _ *http.Request) {
-	list, err := s.d.Store.ListRuntime()
+func (s *server) listRuntime(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
+	list, err := sc.ListRuntime()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list runtime failed")
 		return
@@ -191,8 +200,12 @@ func (s *server) listRuntime(w http.ResponseWriter, _ *http.Request) {
 
 // getPlayerRuntime — GET /api/players/{id}/runtime: рантайм одного плеера.
 func (s *server) getPlayerRuntime(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scoped(w, r)
+	if !ok {
+		return
+	}
 	id := chi.URLParam(r, "id")
-	rt, ok, err := s.d.Store.GetRuntime(id)
+	rt, ok, err := sc.GetRuntime(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "get runtime failed")
 		return

@@ -18,8 +18,15 @@ func TestValidPlayerID(t *testing.T) {
 }
 
 func TestSubjectFor(t *testing.T) {
-	if got := SubjectFor("p5"); got != "ledcast.pl.p5" {
+	// Subject несёт сегмент клиента (spec_18 §6.6.2): креды клиента не дают
+	// подписаться на чужой контур.
+	if got := SubjectFor("t_ABC", "p5"); got != "ledcast.t_ABC.pl.p5" {
 		t.Fatalf("subject: %q", got)
+	}
+	// Старая схема остаётся доступной на переходный период: без параллельной
+	// публикации выкат тихо ломает nudge у ещё не перепровижиненных экранов.
+	if got := LegacySubjectFor("p5"); got != "ledcast.pl.p5" {
+		t.Fatalf("legacy subject: %q", got)
 	}
 }
 
@@ -28,6 +35,6 @@ func TestNopNotifierNoPanic(t *testing.T) {
 	// Все методы безопасны и ничего не делают (нет NATS-соединения).
 	n.NudgePlayer("p5", "rev", ReasonManual)
 	n.NudgePlayers([]string{"p5"}, ReasonCampaignChange)
-	n.NudgeFleet(ReasonRollover)
+	n.NudgeTenant("t_TEST", ReasonRollover)
 	n.Close()
 }

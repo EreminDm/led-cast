@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,14 +25,15 @@ func newSecServer(t *testing.T, d Deps) (http.Handler, *store.Store, *hubclock.C
 	t.Cleanup(func() { st.Close() })
 	cfg, _ := st.GetSettings()
 	clk, _ := hubclock.New(cfg.TZ, cfg.ClockOffsetSec)
-	d.Store = st
 	d.Clock = clk
-	return Router(d), st, clk
+	seedAdminSession(t, st)
+	seedRoles(t, st)
+	return Router(withAuth(st, d)), st, clk
 }
 
 func mustSave(t *testing.T, st *store.Store, p model.Player) {
 	t.Helper()
-	if err := st.SavePlayer(p); err != nil {
+	if err := scopedOf(st).SavePlayer(p); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -98,9 +100,13 @@ func TestRotateTokenInvalidatesOld(t *testing.T) {
 	if w := do(t, h, "GET", "/api/players/p5/plan", b.PullToken, ""); w.Code != 200 {
 		t.Errorf("new token after rotate: want 200, got %d", w.Code)
 	}
-	// Ротация без админ-токена → 401 (requireAdmin, секреты под токеном на любой метод).
-	if w := do(t, h, "POST", "/api/players/p5/rotate-token", "", ""); w.Code != 401 {
-		t.Errorf("rotate without admin token: want 401, got %d", w.Code)
+	// Ротация оператором → 403: секреты экрана отделены от операционки по роли,
+	// а не отдельным токеном (spec_18 §8).
+	if w := doSess(t, h, "POST", "/api/players/p5/rotate-token", testOperatorTok, ""); w.Code != 403 {
+		t.Errorf("ротация оператором: want 403, got %d", w.Code)
+	}
+	if w := doSess(t, h, "POST", "/api/players/p5/rotate-token", "", ""); w.Code != 401 {
+		t.Errorf("ротация без сессии: want 401, got %d", w.Code)
 	}
 }
 
@@ -122,9 +128,13 @@ func TestProvisionBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Без админ-токена → 401 даже на GET (requireAdmin).
-	if w := do(t, h, "GET", "/api/players/p5/provision", "", ""); w.Code != 401 {
-		t.Fatalf("provision without admin token: want 401, got %d", w.Code)
+	// Оператору провижн-бандл недоступен: он отдаёт pull-токен, NATS-креды и
+	// лицензионный ключ (spec_18 §8).
+	if w := doSess(t, h, "GET", "/api/players/p5/provision", testOperatorTok, ""); w.Code != 403 {
+		t.Fatalf("provision оператором: want 403, got %d", w.Code)
+	}
+	if w := doSess(t, h, "GET", "/api/players/p5/provision", "", ""); w.Code != 401 {
+		t.Fatalf("provision без сессии: want 401, got %d", w.Code)
 	}
 	w := do(t, h, "GET", "/api/players/p5/provision", "admin", "")
 	if w.Code != 200 {
@@ -135,7 +145,8 @@ func TestProvisionBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.HubURL != "https://hub.example.com" || b.PullToken != "secret5" ||
-		b.NATSURL != "tls://nats.example.com:4222" || b.Subject != "ledcast.pl.p5" || b.NATSCreds == "" {
+		b.NATSURL != "tls://nats.example.com:4222" || b.NATSCreds == "" ||
+		!strings.HasSuffix(b.Subject, ".pl.p5") || !strings.HasPrefix(b.Subject, "ledcast.t_") {
 		t.Fatalf("provision bundle incomplete: %+v", b)
 	}
 	// push-плеер → 409 NOT_PULL (провижн только для pull).
@@ -144,32 +155,72 @@ func TestProvisionBundle(t *testing.T) {
 	}
 }
 
-// TestMediaAuth — /media гейт (spec_7.9 §3.3): media-token или pull-токен парка;
-// анонимный → 401. Без --media-token открыт.
+// TestMediaAuth — гейт /media (spec_7.9 §3.3, spec_18 §7.4).
+//
+// Правило изменилось: раньше подходил pull-токен ЛЮБОГО плеера парка («свой
+// среди парка»), теперь предъявитель обязан принадлежать тому же клиенту, что
+// и файл. Чужой файл отвечает 404, а не 403.
 func TestMediaAuth(t *testing.T) {
 	mediaDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(mediaDir, "lib"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mediaDir, "lib", "a1.mp4"), []byte("FAKEMP4"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"a1.mp4", "b1.mp4"} {
+		if err := os.WriteFile(filepath.Join(mediaDir, "lib", name), []byte("FAKEMP4"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// С media-token: гейт активен.
 	h, st, _ := newSecServer(t, Deps{MediaDir: mediaDir, MediaToken: "mtok"})
 	mustSave(t, st, model.Player{ID: "p5", Name: "p5", Mode: model.PlayerModePull, AdSlots: 14, PullToken: "secret5"})
 
-	if w := do(t, h, "GET", "/media/lib/a1.mp4", "", ""); w.Code != 401 {
-		t.Errorf("anon media: want 401, got %d", w.Code)
+	// Свой ролик — у клиента этого экрана.
+	if err := scopedOf(st).SaveAsset(model.Asset{
+		ID: "a1", Kind: "video", Name: "a1.mp4", Path: "lib/a1.mp4",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Ролик ЧУЖОГО клиента — тот же каталог, другой владелец.
+	other := seedOtherTenant(t, st)
+	if err := st.For(other).SaveAsset(model.Asset{
+		ID: "b1", Kind: "video", Name: "b1.mp4", Path: "lib/b1.mp4",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if w := doSess(t, h, "GET", "/media/lib/a1.mp4", "", ""); w.Code != 401 {
+		t.Errorf("анонимно: want 401, got %d", w.Code)
 	}
 	if w := do(t, h, "GET", "/media/lib/a1.mp4", "wrong", ""); w.Code != 401 {
-		t.Errorf("bad media token: want 401, got %d", w.Code)
+		t.Errorf("неверный токен: want 401, got %d", w.Code)
 	}
+	// Владельческий media-token — сквозной доступ к обоим клиентам.
 	if w := do(t, h, "GET", "/media/lib/a1.mp4", "mtok", ""); w.Code != 200 {
 		t.Errorf("media-token: want 200, got %d", w.Code)
 	}
+	if w := do(t, h, "GET", "/media/lib/b1.mp4", "mtok", ""); w.Code != 200 {
+		t.Errorf("media-token на чужой файл: want 200, got %d", w.Code)
+	}
+	// pull-токен экрана — только к файлам своего клиента.
 	if w := do(t, h, "GET", "/media/lib/a1.mp4", "secret5", ""); w.Code != 200 {
-		t.Errorf("fleet pull-token: want 200, got %d", w.Code)
+		t.Errorf("свой файл по pull-токену: want 200, got %d", w.Code)
+	}
+	if w := do(t, h, "GET", "/media/lib/b1.mp4", "secret5", ""); w.Code != 404 {
+		t.Errorf("ЧУЖОЙ файл по pull-токену: want 404, got %d — межклиентское чтение открыто", w.Code)
+	}
+	// Сессия клиента — превью в админке, тоже только своё.
+	if w := doSess(t, h, "GET", "/media/lib/a1.mp4", testSessionTok, ""); w.Code != 200 {
+		t.Errorf("свой файл по сессии: want 200, got %d", w.Code)
+	}
+	if w := doSess(t, h, "GET", "/media/lib/b1.mp4", testSessionTok, ""); w.Code != 404 {
+		t.Errorf("чужой файл по сессии: want 404, got %d", w.Code)
+	}
+	// Файл без записи в медиатеке не принадлежит никому → 404.
+	if err := os.WriteFile(filepath.Join(mediaDir, "lib", "orphan.mp4"), []byte("X"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(t, h, "GET", "/media/lib/orphan.mp4", "secret5", ""); w.Code != 404 {
+		t.Errorf("файл без владельца: want 404, got %d", w.Code)
 	}
 
 	// Без media-token: /media открыт (dev/доверенная сеть, превью admin).
@@ -222,5 +273,34 @@ func TestPlanETag(t *testing.T) {
 	}
 	if w2.Body.Len() != 0 {
 		t.Errorf("304 must have empty body, got %d bytes", w2.Body.Len())
+	}
+}
+
+// TestAdminTrailingSlash — /admin отдаёт редирект, а не index.html.
+//
+// Собранный SPA ссылается на ассеты относительно (base:"./"), поэтому на
+// странице БЕЗ слэша браузер ищет их в /assets/… и не находит: приходит
+// валидный HTML с кодом 200 и пустым <div id="root">. Белый экран по адресу,
+// который набирают руками, — не та вещь, о которой догадываются.
+func TestAdminTrailingSlash(t *testing.T) {
+	h, _, _ := newSecServer(t, Deps{})
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/admin", nil))
+	if rr.Code != http.StatusMovedPermanently {
+		t.Fatalf("GET /admin = %d, ждали %d", rr.Code, http.StatusMovedPermanently)
+	}
+	if loc := rr.Header().Get("Location"); loc != "/admin/" {
+		t.Fatalf("Location = %q, ждали /admin/", loc)
+	}
+
+	// Со слэшем — сам SPA, и в нём должен быть узел, куда монтируется React.
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/admin/", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /admin/ = %d, ждали 200", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), `id="root"`) {
+		t.Fatal("GET /admin/ не отдал оболочку SPA")
 	}
 }
